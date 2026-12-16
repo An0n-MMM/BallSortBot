@@ -3,7 +3,7 @@ package com.example.ballsortbot
 object Solver {
     /** move = intArrayOf(from, to, count) */
     fun isSolved(state: List<List<Int>>, cap: Int): Boolean =
-        state.all { t -> t.isEmpty() || (t.size == cap && t.all { it == t[0] }) }
+        state.all { t -> t.isEmpty() || (t.size == cap && t[0] >= 0 && t.all { it == t[0] }) }
 
     private fun heuristic(state: List<List<Int>>): Int {
         var h = 0
@@ -16,12 +16,17 @@ object Solver {
         return h
     }
 
+    /** Legal moves as (from, to, count). Hidden balls (-1) are never a top ball we can match. */
+    fun legalMoves(state: List<List<Int>>, cap: Int, partial: Boolean): List<IntArray> =
+        movesFrom(state, cap, partial)
+
     private fun movesFrom(state: List<List<Int>>, cap: Int, partial: Boolean): List<IntArray> {
         val out = ArrayList<IntArray>()
         for (i in state.indices) {
             val src = state[i]
             if (src.isEmpty()) continue
             val col = src.last()
+            if (col < 0) continue                    // a hidden ball can't be picked up
             var run = 1
             while (run < src.size && src[src.size - 1 - run] == col) run++
             val uniform = run == src.size
@@ -83,9 +88,9 @@ object Solver {
     }
 
     /** Returns the list of moves, or null. Run this on a thread with a big stack. */
-    fun solve(state: List<List<Int>>, cap: Int): List<IntArray>? {
+    fun solve(state: List<List<Int>>, cap: Int, timeoutMs: Long = 20_000L): List<IntArray>? {
         for (partial in listOf(false, true)) {
-            val s = Search(cap, partial, System.nanoTime() + 20_000_000_000L)
+            val s = Search(cap, partial, System.nanoTime() + timeoutMs * 1_000_000L)
             if (s.rec(state)) return s.path
         }
         return null

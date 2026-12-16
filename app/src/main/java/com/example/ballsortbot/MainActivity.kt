@@ -7,11 +7,14 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var info: TextView
+    private lateinit var speedGroup: RadioGroup
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +50,35 @@ class MainActivity : Activity() {
         }
         root.addView(b3)
 
+        val speedTitle = TextView(this)
+        speedTitle.text = "\nSpeed"
+        speedTitle.textSize = 18f
+        root.addView(speedTitle)
+
+        val group = RadioGroup(this)
+        group.orientation = RadioGroup.VERTICAL
+        val current = Speeds.index(this)
+        for ((i, sp) in Speeds.all.withIndex()) {
+            val rb = RadioButton(this)
+            rb.id = 1000 + i
+            rb.text = sp.label + " - " + sp.blurb
+            rb.textSize = 14f
+            group.addView(rb)
+            if (i == current) rb.isChecked = true
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            Speeds.set(this, checkedId - 1000)
+        }
+        speedGroup = group
+        root.addView(group)
+
+        val speedNote = TextView(this)
+        speedNote.textSize = 12f
+        speedNote.text = "You can also change the speed while playing with the SPEED button " +
+            "on the floating panel. Faster = less waiting between taps; if the game misses taps, " +
+            "go one step slower."
+        root.addView(speedNote)
+
         val help = TextView(this)
         help.textSize = 14f
         help.text = "\nSteps:\n" +
@@ -56,7 +88,10 @@ class MainActivity : Activity() {
             "   SOLVE = read board and play it\n" +
             "   DRY = read and solve only (no taps)\n" +
             "   STOP = abort a running solve\n" +
+            "   AUTO = keep going level after level\n" +
+            "   SPEED = cycle Slow / Normal / Fast / Turbo / Max\n" +
             "   the handle = drag to move, tap to collapse/expand\n" +
+            "   Hidden ('?') levels are played one move at a time: the bot re-reads the board after every move because each move can reveal a ball.\n" +
             "3. Use DRY first to check the status line says tubes/colours look right.\n" +
             "4. 'Display over other apps' is only needed so the app can reopen the game after closing it (KILL AD).\n" +
             "5. LOG copies the run log to the clipboard so you can paste it into chat."
@@ -69,6 +104,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        speedGroup.check(1000 + Speeds.index(this))   // the overlay's SPEED button may have changed it
         val enabled = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         )?.contains(packageName) == true

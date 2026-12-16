@@ -178,11 +178,12 @@ class BotService : AccessibilityService() {
         val stop = chip("STOP", 0xFFC0392B.toInt())
         val logChip = chip("LOG", 0xFF777777.toInt())
         val kill = chip("KILL AD: ON", 0xFFD68910.toInt())
+        val speed = chip("SPEED: " + Speeds.get(this).label.uppercase(Locale.US), 0xFF16A085.toInt())
 
         val buttons1 = hrow(solve, auto)
         val row1 = hrow(handle, buttons1)
         val row2 = hrow(dry, stop, logChip)
-        val row3 = hrow(kill)
+        val row3 = hrow(kill, speed)
         p.addView(row1)
         p.addView(row2)
         p.addView(row3)
@@ -208,6 +209,12 @@ class BotService : AccessibilityService() {
             killAds = !killAds
             kill.text = if (killAds) "KILL AD: ON" else "KILL AD: OFF"
             setChipColor(kill, if (killAds) 0xFFD68910.toInt() else 0xFF555555.toInt())
+        }
+
+        speed.setOnClickListener {
+            val sp = Speeds.cycle(this)
+            speed.text = "SPEED: " + sp.label.uppercase(Locale.US)
+            say("Speed: ${sp.label}")
         }
 
         handle.setOnTouchListener(object : View.OnTouchListener {
@@ -338,10 +345,10 @@ class BotService : AccessibilityService() {
     }
 
     // ------------------------------------------------------------ playing
-    private fun look(): Look {
-        val bmp = captureHidden() ?: return Look(false, null)
+    private fun look(capHint: Int, sp: Speed): Look {
+        val bmp = captureHidden(sp.shotDelayMs) ?: return Look(false, null)
         val board = try {
-            Vision.read(bmp)
+            Vision.read(bmp, capHint)
         } catch (e: Exception) {
             log("read error: " + e)
             null
@@ -349,13 +356,27 @@ class BotService : AccessibilityService() {
         return Look(true, board)
     }
 
+    private fun doMove(board: Board, mv: IntArray, sp: Speed): Boolean {
+        val a = board.taps[mv[0]]
+        val b = board.taps[mv[1]]
+        if (!tap(a.first, a.second, sp.tapMs)) return false
+        Thread.sleep(sp.tapGapMs)
+        return tap(b.first, b.second, sp.tapMs)
+    }
+
     /**
-     * Closed loop: plan once, then after every move re-read the board.
-     * If the board isn't what the plan expected, re-plan from what is really on screen.
+     * Closed loop: plan, play, then re-read the board (every move, or every few moves on the
+     * faster speeds). If the board isn't what the plan expected, re-plan from what is really on
+     * screen.
+     *
+     * Levels with hidden "?" balls can't be planned in one go, so there the loop is:
+     * pick the best next move for the balls we can see, play it, read again (a ball may have
+     * been revealed), repeat. Once nothing is hidden any more it switches to the normal full plan.
      */
     private fun playLevel(dry: Boolean): Res {
         say("Reading board...")
-        val l0 = look()
+        var sp = Speeds.get(this)
+        val l0 = look(0, sp)
         if (!l0.shotOk) {
             say("Screenshot failed")
             return Res.FAILED
@@ -364,13 +385,16 @@ class BotService : AccessibilityService() {
             say("Can't read the board")
             return Res.FAILED
         }
+        val levelCap = board.cap
         var plan: List<IntArray> = emptyList()
         var idx = 0
         var expected = ""
         var replans = 0
         var focused = false
+        val visited = HashSet<String>()
 
         while (!cancel) {
+            sp = Speeds.get(this)
             logBoard(board)
             if (Solver.isSolved(board.state, board.cap)) {
                 say("Level solved")
@@ -380,61 +404,108 @@ class BotService : AccessibilityService() {
                 say("Colours unclear - use DRY to check")
                 return Res.FAILED
             }
-            if (plan.isEmpty() || idx >= plan.size || Solver.canonical(board.state) != expected) {
-                if (plan.isNotEmpty()) {
-                    replans++
-                    log("board differs from the plan - replanning ($replans)")
-                    if (replans > Config.MAX_REPLANS) {
-                        say("Lost track of the board")
-                        return Res.FAILED
-                    }
-                }
-                val sol = Solver.solve(board.state, board.cap)
-                if (sol == null) {
-                    say("No solution found")
-                    return Res.FAILED
-                }
-                plan = sol
-                idx = 0
-                val info = "${board.state.size} tubes, ${board.palette.size} colours, ${sol.size} moves"
-                log("plan: " + sol.joinToString(" ") { "${it[0] + 1}>${it[1] + 1}" })
+
+            var projected: List<List<Int>>
+
+            if (board.hasHidden) {
+                // ---------------- hidden level: one move at a time
+                val hid = board.state.sumOf { t -> t.count { it < 0 } }
                 if (dry) {
-                    say((if (board.balanced) "OK: " else "WARNING colours: ") + info)
+                    say("OK (hidden level): ${board.state.size} tubes, $hid hidden balls - plays move by move")
                     return Res.DONE
                 }
-                say("Playing: $info")
+                plan = emptyList()
+                idx = 0
                 if (!focused) {
-                    tap(board.safe.first, board.safe.second)   // give the game focus
+                    tap(board.safe.first, board.safe.second, sp.tapMs)   // give the game focus
                     sleepCancelable(600)
                     focused = true
                 }
+                say("Hidden level ($hid left) - thinking...")
+                log(HiddenPlanner.describe(board.state, board.cap))
+                visited.add(Solver.canonical(board.state))
+                val ranked = HiddenPlanner.rank(board.state, board.cap)
+                var mv: IntArray? = null
+                for (c in ranked) {
+                    if (visited.add(Solver.canonical(Solver.applyMove(board.state, c)))) {
+                        mv = c
+                        break
+                    }
+                }
+                if (mv == null) {
+                    say("Stuck - no new move to try")
+                    return Res.FAILED
+                }
+                log("hidden-level move: ${mv[0] + 1}>${mv[1] + 1}")
+                say("Move ${mv[0] + 1} > ${mv[1] + 1} ($hid hidden)")
+                if (cancel) break
+                if (!doMove(board, mv, sp)) {
+                    say("Tap failed")
+                    return Res.FAILED
+                }
+                projected = Solver.applyMove(board.state, mv)
+            } else {
+                // ---------------- everything visible: full plan
+                if (plan.isEmpty() || idx >= plan.size || Solver.canonical(board.state) != expected) {
+                    if (plan.isNotEmpty()) {
+                        replans++
+                        log("board differs from the plan - replanning ($replans)")
+                        if (replans > Config.MAX_REPLANS) {
+                            say("Lost track of the board")
+                            return Res.FAILED
+                        }
+                    }
+                    val sol = Solver.solve(board.state, board.cap)
+                    if (sol == null) {
+                        say("No solution found")
+                        return Res.FAILED
+                    }
+                    plan = sol
+                    idx = 0
+                    val info = "${board.state.size} tubes, ${board.palette.size} colours, ${sol.size} moves"
+                    log("plan: " + sol.joinToString(" ") { "${it[0] + 1}>${it[1] + 1}" })
+                    if (dry) {
+                        say((if (board.balanced) "OK: " else "WARNING colours: ") + info)
+                        return Res.DONE
+                    }
+                    say("Playing: $info")
+                    if (!focused) {
+                        tap(board.safe.first, board.safe.second, sp.tapMs)   // give the game focus
+                        sleepCancelable(600)
+                        focused = true
+                    }
+                } else {
+                    replans = 0   // the board matched the plan, so things are on track
+                }
+
+                // play up to `verifyEvery` moves before looking at the screen again
+                projected = board.state
+                var done = 0
+                while (idx < plan.size && done < sp.verifyEvery && !cancel) {
+                    val mv = plan[idx]
+                    say("Move ${idx + 1}/${plan.size}")
+                    if (!doMove(board, mv, sp)) {
+                        say("Tap failed")
+                        return Res.FAILED
+                    }
+                    projected = Solver.applyMove(projected, mv)
+                    idx++
+                    done++
+                    if (idx < plan.size && done < sp.verifyEvery) Thread.sleep(sp.moveWaitMs)
+                }
+                if (cancel) break
+                expected = Solver.canonical(projected)
             }
 
-            val mv = plan[idx]
-            say("Move ${idx + 1}/${plan.size}")
-            val a = board.taps[mv[0]]
-            val b = board.taps[mv[1]]
-            if (!tap(a.first, a.second)) {
-                say("Tap failed")
-                return Res.FAILED
-            }
-            Thread.sleep(Config.TAP_GAP_MS)
-            if (!tap(b.first, b.second)) {
-                say("Tap failed")
-                return Res.FAILED
-            }
-            expected = Solver.canonical(Solver.applyMove(board.state, mv))
-            idx++
-            Thread.sleep(Config.SETTLE_MS)
-
-            val lk = look()
+            Thread.sleep(sp.moveWaitMs)
+            val lk = look(levelCap, sp)
             if (!lk.shotOk) {
                 say("Screenshot failed")
                 return Res.FAILED
             }
             val nb = lk.board
             if (nb == null) {
-                if (idx >= plan.size) {
+                if (Solver.isSolved(projected, board.cap)) {
                     say("Level finished")
                     return Res.DONE
                 }
@@ -447,9 +518,9 @@ class BotService : AccessibilityService() {
     }
 
     // ------------------------------------------------------------ screen + taps
-    private fun captureHidden(): Bitmap? {
+    private fun captureHidden(delayMs: Long): Bitmap? {
         setOverlayVisible(false)
-        Thread.sleep(250)
+        Thread.sleep(delayMs)
         val b = capture()
         setOverlayVisible(true)
         return b
@@ -477,11 +548,11 @@ class BotService : AccessibilityService() {
         return result
     }
 
-    private fun tap(x: Int, y: Int): Boolean {
+    private fun tap(x: Int, y: Int, durMs: Long): Boolean {
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durMs))
             .build()
         val latch = CountDownLatch(1)
         var ok = false
