@@ -1,0 +1,67 @@
+package com.example.ballsortbot
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    private lateinit var info: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(pad, pad * 2, pad, pad)
+
+        info = TextView(this)
+        info.textSize = 16f
+        root.addView(info)
+
+        val b1 = Button(this)
+        b1.text = "Open Accessibility settings"
+        b1.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        root.addView(b1)
+
+        val b2 = Button(this)
+        b2.text = "App info (restricted settings)"
+        b2.setOnClickListener {
+            val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            i.data = Uri.parse("package:$packageName")
+            startActivity(i)
+        }
+        root.addView(b2)
+
+        val help = TextView(this)
+        help.textSize = 14f
+        help.text = "\nSteps:\n" +
+            "1. Accessibility settings > Installed apps > BallSort Bot > turn on.\n" +
+            "   If it is greyed out: App info > top-right menu > Allow restricted settings, then retry.\n" +
+            "2. Open your ball sort game. Floating buttons appear:\n" +
+            "   SOLVE = read board and play it\n" +
+            "   DRY = read and solve only (no taps)\n" +
+            "   STOP = abort a running solve\n" +
+            "   the handle = drag to move, tap to collapse/expand\n" +
+            "3. Use DRY first to check the status line says tubes/colours look right."
+        root.addView(help)
+
+        val scroll = ScrollView(this)
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        )?.contains(packageName) == true
+        info.text = if (enabled) "Service is ON. The floating buttons should be visible over your game."
+        else "Service is OFF. Enable it in Accessibility settings."
+    }
+}

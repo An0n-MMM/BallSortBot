@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">BallSort Bot</string>
+    <string name="service_description">Shows floating Solve / Dry buttons. Reads the screen to find the ball-sort board and taps the tubes to solve it.</string>
+</resources>
