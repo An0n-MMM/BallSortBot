@@ -13,9 +13,11 @@ object Config {
     const val SAT_MIN = 0.45
     const val VAL_MIN = 0.45
     const val COLOR_TOL = 45.0
-    const val MOVES_PER_SEC = 3.0
-    const val TAP_GAP_MS = 100L
-    const val MAX_PASSES = 3
+    const val TAP_GAP_MS = 120L       // between selecting a tube and tapping the target
+    const val SETTLE_MS = 700L        // wait after a move before re-reading the board
+    const val MAX_REPLANS = 6         // give up if the board keeps differing from the plan
+    const val AD_WAIT_MS = 4000L      // after a level is solved, wait this long, then restart the game
+    const val RELAUNCH_WAIT_MS = 8000L // AUTO mode: time for the game to load after reopening
 }
 
 class Board(

@@ -39,12 +39,26 @@ object Solver {
         return out
     }
 
-    private fun applyMove(state: List<List<Int>>, mv: IntArray): List<List<Int>> {
+    fun applyMove(state: List<List<Int>>, mv: IntArray): List<List<Int>> {
         val s = state.map { it.toMutableList() }.toMutableList()
         val moved = s[mv[0]].takeLast(mv[2])
         repeat(mv[2]) { s[mv[0]].removeAt(s[mv[0]].size - 1) }
         s[mv[1]].addAll(moved)
         return s
+    }
+
+    /** Colour-id-independent description of a state (ids relabelled by first appearance). */
+    fun canonical(state: List<List<Int>>): String {
+        val map = HashMap<Int, Int>()
+        val sb = StringBuilder()
+        for (t in state) {
+            for (c in t) {
+                val id = map.getOrPut(c) { map.size }
+                sb.append(id).append(',')
+            }
+            sb.append('|')
+        }
+        return sb.toString()
     }
 
     private fun key(state: List<List<Int>>): String =

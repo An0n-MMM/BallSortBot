@@ -38,6 +38,15 @@ class MainActivity : Activity() {
         }
         root.addView(b2)
 
+        val b3 = Button(this)
+        b3.text = "Allow 'Display over other apps'"
+        b3.setOnClickListener {
+            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+            i.data = Uri.parse("package:$packageName")
+            startActivity(i)
+        }
+        root.addView(b3)
+
         val help = TextView(this)
         help.textSize = 14f
         help.text = "\nSteps:\n" +
@@ -48,7 +57,9 @@ class MainActivity : Activity() {
             "   DRY = read and solve only (no taps)\n" +
             "   STOP = abort a running solve\n" +
             "   the handle = drag to move, tap to collapse/expand\n" +
-            "3. Use DRY first to check the status line says tubes/colours look right."
+            "3. Use DRY first to check the status line says tubes/colours look right.\n" +
+            "4. 'Display over other apps' is only needed so the app can reopen the game after closing it (KILL AD).\n" +
+            "5. LOG copies the run log to the clipboard so you can paste it into chat."
         root.addView(help)
 
         val scroll = ScrollView(this)
@@ -61,7 +72,9 @@ class MainActivity : Activity() {
         val enabled = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         )?.contains(packageName) == true
-        info.text = if (enabled) "Service is ON. The floating buttons should be visible over your game."
-        else "Service is OFF. Enable it in Accessibility settings."
+        val overlay = Settings.canDrawOverlays(this)
+        info.text = (if (enabled) "Accessibility: ON (floating buttons should be visible).\n"
+        else "Accessibility: OFF - enable it in Accessibility settings.\n") +
+            (if (overlay) "Display over other apps: allowed." else "Display over other apps: NOT allowed (needed to reopen the game).")
     }
 }

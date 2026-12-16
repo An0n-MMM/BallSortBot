@@ -18,3 +18,9 @@ workflow runs on every push (or Actions > Build APK > Run workflow). Download
 ## Tuning
 Constants live in `Vision.kt` (`Config`): board region, colour tolerance,
 moves per second, tap gap.
+
+## Buttons
+SOLVE = play one level (re-reads the board after every move and re-plans if
+something went wrong); AUTO = keep going level after level; DRY = read + solve
+only; STOP; LOG = copy the run log to the clipboard; KILL AD = after a level is
+solved, wait a few seconds, press Home, kill the game's process and reopen it.
