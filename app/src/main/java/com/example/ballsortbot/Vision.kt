@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 object Config {
-    const val BOARD_TOP = 0.22        // ignore screen above this fraction (header)
+    const val BOARD_TOP = 0.185       // ignore screen above this fraction (header); low enough to see a lifted ball
     const val BOARD_BOTTOM = 0.84     // ignore screen below this fraction (buttons, ad)
     const val SAT_MIN = 0.45
     const val VAL_MIN = 0.45
@@ -34,13 +34,17 @@ class Board(
     val safe: Pair<Int, Int>,            // harmless point to tap for focus
     val cap: Int,
     val balanced: Boolean,               // colour counts look sane (see assignColors)
-    val hasHidden: Boolean               // at least one "?" ball is on the board
+    val hasHidden: Boolean,              // at least one "?" ball is on the board
+    val selected: Int = -1               // tube whose top ball is lifted (selected), or -1
 )
 
 private class Slot(val x: Double, val y: Double, val cols: List<IntArray?>)
 
 object Vision {
     private class Comp(val x0: Int, val y0: Int, val x1: Int, val y1: Int)
+
+    /** Top edge of a row of tubes (y) and the x of each tube's rim. */
+    private class Rim(val top: Int, val xs: List<Double>)
 
     /** rgb == null means a hidden "?" ball. */
     private class Ball(val cx: Double, val cy: Double, val rgb: IntArray?)
@@ -153,6 +157,19 @@ object Vision {
                 balls.add(Ball(cx, cy, rgb))
             }
         }
+        // --- a selected ball floats just above its tube: keep it out of the row/tube grouping ---
+        val lifted = ArrayList<Ball>()
+        val rims = findRims(pix, bw, bh, d)
+        if (rims.isNotEmpty()) {
+            val iter = balls.iterator()
+            while (iter.hasNext()) {
+                val b = iter.next()
+                if (b.rgb != null && isLifted(b, rims, d)) {
+                    lifted.add(b)
+                    iter.remove()
+                }
+            }
+        }
         if (balls.isEmpty()) return null
 
         // --- rows by y (stacks are contiguous, so a big gap = new row) ---
@@ -216,6 +233,39 @@ object Vision {
             slots.add(row)
         }
 
+        // --- the lifted ball still belongs to its tube (it is that tube's top ball) ---
+        var selected = -1
+        for (b in lifted) {
+            var bestRow = -1
+            var bestDy = Double.MAX_VALUE
+            for ((ri, row) in slots.withIndex()) {
+                if (row.isEmpty()) continue
+                val dy = row[0].y - b.cy
+                if (dy > 0 && dy < bestDy) {
+                    bestDy = dy
+                    bestRow = ri
+                }
+            }
+            if (bestRow < 0) continue
+            @Suppress("UNCHECKED_CAST")
+            val row = slots[bestRow] as ArrayList<Slot>
+            var bestCol = -1
+            var bestDx = Double.MAX_VALUE
+            for ((ci, sl) in row.withIndex()) {
+                val dx = abs(sl.x - b.cx)
+                if (dx < bestDx) {
+                    bestDx = dx
+                    bestCol = ci
+                }
+            }
+            if (bestCol < 0 || bestDx > 0.6 * d) continue
+            val old = row[bestCol]
+            row[bestCol] = Slot(old.x, old.y, old.cols + listOf(b.rgb))
+            var flat = bestCol
+            for (ri in 0 until bestRow) flat += slots[ri].size
+            selected = flat
+        }
+
         // --- flatten + colour ids ---
         val taps = ArrayList<Pair<Int, Int>>()
         val raw = ArrayList<IntArray?>()
@@ -247,7 +297,60 @@ object Vision {
         } else {
             Pair(bw / 2, (bh * 0.19).toInt())
         }
-        return Board(state, taps, assigned.second, safe, cap, assigned.third, hasHidden)
+        return Board(state, taps, assigned.second, safe, cap, assigned.third, hasHidden, selected)
+    }
+
+    // ---------------------------------------------------------------------
+    // Selected-ball detection: the lifted ball hovers just above the rim of its tube.
+
+    private fun isLav(p: Int): Boolean {
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        val mx = max(r, max(g, b))
+        val mn = min(r, min(g, b))
+        if (mx == 0 || b != mx) return false
+        val v = mx / 255.0
+        val sat = (mx - mn).toDouble() / mx
+        return v >= 0.40 && v <= 0.90 && sat >= 0.10 && sat <= 0.42
+    }
+
+    /** The straight top edge of each tube's glass: a lavender horizontal line about one tube wide. */
+    private fun findRims(pix: IntArray, bw: Int, bh: Int, d: Double): List<Rim> {
+        val yStart = (bh * 0.10).toInt()
+        val yEnd = (bh * Config.BOARD_BOTTOM).toInt()
+        val out = ArrayList<Rim>()
+        var lastHitY = -100
+        var y = yStart
+        while (y < yEnd) {
+            val xs = ArrayList<Double>()
+            var x = 0
+            while (x < bw) {
+                if (isLav(pix[y * bw + x])) {
+                    val s = x
+                    while (x < bw && isLav(pix[y * bw + x])) x++
+                    val len = x - s
+                    if (len >= 0.9 * d && len <= 1.7 * d) xs.add((s + x - 1) / 2.0)
+                } else {
+                    x++
+                }
+            }
+            if (xs.isNotEmpty()) {
+                if (y - lastHitY > 6) out.add(Rim(y, xs))   // first line of a new rim
+                lastHitY = y
+            }
+            y += 2
+        }
+        return out
+    }
+
+    private fun isLifted(b: Ball, rims: List<Rim>, d: Double): Boolean {
+        val bottom = b.cy + 0.5 * d
+        for (r in rims) {
+            val gap = r.top - bottom
+            if (gap >= -0.1 * d && gap <= 0.6 * d && r.xs.any { abs(it - b.cx) < 0.35 * d }) return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------------

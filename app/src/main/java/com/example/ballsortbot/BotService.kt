@@ -465,10 +465,37 @@ class BotService : AccessibilityService() {
         var replans = 0
         var focused = false
         val visited = HashSet<String>()
+        var deselects = 0
 
         while (!cancel) {
             sp = Speeds.get(this)
             logBoard(board)
+
+            // A ball was left selected (lifted above its tube): put it back before doing anything
+            // else, otherwise the next tap would drop it somewhere or be ignored.
+            if (board.selected < 0) {
+                deselects = 0
+            } else if (!dry) {
+                deselects++
+                if (deselects > 5) {
+                    say("Can't put the selected ball back")
+                    return Res.FAILED
+                }
+                say("Ball left selected - putting it back...")
+                log("lifted ball in tube ${board.selected + 1}; putting it back (try $deselects)")
+                // try 1: tap the same tube again; try 2: tap empty space; then alternate
+                val tp = if (deselects % 2 == 1) board.taps[board.selected] else board.safe
+                tap(tp.first, tp.second, sp.tapMs)
+                sleepCancelable(sp.moveWaitMs + 200)
+                val again = look(levelCap, sp)
+                val rb = again.board
+                if (!again.shotOk || rb == null) {
+                    say("Board unreadable after putting the ball back")
+                    return Res.FAILED
+                }
+                board = rb
+                continue
+            }
             if (Solver.isSolved(board.state, board.cap)) {
                 say("Level solved")
                 return Res.DONE
