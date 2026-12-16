@@ -10,16 +10,17 @@ class Speed(
     val moveWaitMs: Long,    // after a move, wait for the ball animation
     val shotDelayMs: Long,   // after hiding the overlay, before the screenshot
     val verifyEvery: Int,    // normal levels: re-read the board after this many moves
+    val adWaitMs: Long,      // KILL AD: wait after a solved level before closing the game
     val blurb: String
 )
 
 object Speeds {
     val all: List<Speed> = listOf(
-        Speed("Slow", 60, 250, 1100, 300, 1, "Safest. Re-checks the board after every move."),
-        Speed("Normal", 50, 120, 700, 250, 1, "Default. Re-checks the board after every move."),
-        Speed("Fast", 40, 70, 420, 150, 1, "Re-checks after every move, with shorter waits."),
-        Speed("Turbo", 30, 50, 330, 120, 4, "Re-checks every 4 moves (hidden levels: every move)."),
-        Speed("Max", 25, 35, 260, 100, 8, "Re-checks every 8 moves. Replans if the game lags.")
+        Speed("Slow", 60, 250, 1100, 300, 1, 3500, "Safest. Re-checks the board after every move."),
+        Speed("Normal", 50, 120, 700, 250, 1, 2500, "Default. Re-checks the board after every move."),
+        Speed("Fast", 40, 70, 420, 150, 1, 1800, "Re-checks after every move, with shorter waits."),
+        Speed("Turbo", 30, 50, 330, 120, 4, 1200, "Re-checks every 4 moves (hidden levels: every move)."),
+        Speed("Max", 25, 35, 260, 100, 8, 1000, "Re-checks every 8 moves. Replans if the game lags.")
     )
 
     private const val PREFS = "ballsort"
@@ -42,5 +43,17 @@ object Speeds {
     fun cycle(ctx: Context): Speed {
         set(ctx, (index(ctx) + 1) % all.size)
         return get(ctx)
+    }
+}
+
+/** The game app that KILL AD closes and reopens (chosen in the app; auto-detected if not set). */
+object GameApp {
+    private const val KEY = "game_pkg"
+
+    fun get(ctx: Context): String? =
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).getString(KEY, null)
+
+    fun set(ctx: Context, pkg: String?) {
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).edit().putString(KEY, pkg).apply()
     }
 }

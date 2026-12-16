@@ -1,6 +1,7 @@
 package com.example.ballsortbot
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var speedGroup: RadioGroup
+    private lateinit var gameInfo: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +51,15 @@ class MainActivity : Activity() {
             startActivity(i)
         }
         root.addView(b3)
+
+        val b4 = Button(this)
+        b4.text = "Choose the game app (for KILL AD)"
+        b4.setOnClickListener { pickGame() }
+        root.addView(b4)
+
+        gameInfo = TextView(this)
+        gameInfo.textSize = 13f
+        root.addView(gameInfo)
 
         val speedTitle = TextView(this)
         speedTitle.text = "\nSpeed"
@@ -104,6 +115,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        refreshGame()
         speedGroup.check(1000 + Speeds.index(this))   // the overlay's SPEED button may have changed it
         val enabled = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
@@ -112,5 +124,34 @@ class MainActivity : Activity() {
         info.text = (if (enabled) "Accessibility: ON (floating buttons should be visible).\n"
         else "Accessibility: OFF - enable it in Accessibility settings.\n") +
             (if (overlay) "Display over other apps: allowed." else "Display over other apps: NOT allowed (needed to reopen the game).")
+    }
+
+    private fun refreshGame() {
+        val pkg = GameApp.get(this)
+        val name = if (pkg == null) null else try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+        gameInfo.text = if (name == null) "Game app: auto-detect (pick it here if KILL AD says it can't tell which app)"
+        else "Game app: $name"
+    }
+
+    private fun pickGame() {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(intent, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .map { Pair(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        val names = (listOf<CharSequence>("Auto-detect") + apps.map { it.first }).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Which app is the game?")
+            .setItems(names) { _, which ->
+                GameApp.set(this, if (which == 0) null else apps[which - 1].second)
+                refreshGame()
+            }
+            .show()
     }
 }

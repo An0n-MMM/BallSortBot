@@ -23,8 +23,7 @@ object Config {
     const val HIDDEN_COLOR_TOL = 32.0    // colour-clustering tolerance on boards with hidden balls
 
     const val MAX_REPLANS = 6         // give up if the board keeps differing from the plan
-    const val AD_WAIT_MS = 4000L      // after a level is solved, wait this long, then restart the game
-    const val RELAUNCH_WAIT_MS = 8000L // AUTO mode: time for the game to load after reopening
+    const val RELAUNCH_WAIT_MS = 6000L // AUTO mode: time for the game to load after reopening
     // Tap timing / re-read frequency now lives in Speed.kt (adjustable in the app).
 }
 
@@ -62,6 +61,62 @@ object Vision {
         val pix = IntArray(bw * bh)
         bmp.getPixels(pix, 0, bw, 0, 0, bw, bh)
         return readPixels(pix, bw, bh, capHint)
+    }
+
+    /**
+     * The big yellow/orange "Next" button on the level-complete screen, or null if that screen
+     * isn't showing. Returns the tap point.
+     */
+    fun findNext(bmp: Bitmap): Pair<Int, Int>? {
+        val bw = bmp.width
+        val bh = bmp.height
+        val pix = IntArray(bw * bh)
+        bmp.getPixels(pix, 0, bw, 0, 0, bw, bh)
+        return findNextPixels(pix, bw, bh)
+    }
+
+    fun findNextPixels(pix: IntArray, bw: Int, bh: Int): Pair<Int, Int>? {
+        val s = 4
+        val w = bw / s
+        val h = bh / s
+        val y0 = (h * 0.45).toInt()
+        val y1 = (h * 0.85).toInt()
+        val mask = BooleanArray(w * h)
+        val nPix = s * s
+        for (y in y0 until y1) {
+            for (x in 0 until w) {
+                var r = 0
+                var g = 0
+                var b = 0
+                for (dy in 0 until s) {
+                    for (dx in 0 until s) {
+                        val p = pix[(y * s + dy) * bw + (x * s + dx)]
+                        r += (p shr 16) and 0xFF
+                        g += (p shr 8) and 0xFF
+                        b += p and 0xFF
+                    }
+                }
+                r /= nPix
+                g /= nPix
+                b /= nPix
+                mask[y * w + x] = r >= 215 && b <= 100 && g >= 80 && g <= r && r - b >= 130
+            }
+        }
+        var best: Comp? = null
+        var bestArea = 0
+        for (c in blobs(mask, w, h, y0, y1, s)) {
+            val cw = c.x1 - c.x0
+            val ch = c.y1 - c.y0
+            if (cw < 0.3 * bw || ch < 0.04 * bh) continue
+            val ratio = cw.toDouble() / ch
+            if (ratio < 1.8 || ratio > 5.5) continue
+            if (cw * ch > bestArea) {
+                bestArea = cw * ch
+                best = c
+            }
+        }
+        val b = best ?: return null
+        return Pair((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)
     }
 
     fun readPixels(pix: IntArray, bw: Int, bh: Int, capHint: Int = 0): Board? {

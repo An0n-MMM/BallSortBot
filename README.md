@@ -45,3 +45,8 @@ SOLVE = play one level (re-reads the board after every move and re-plans if
 something went wrong); AUTO = keep going level after level; DRY = read + solve
 only; STOP; LOG = copy the run log to the clipboard; KILL AD = after a level is
 solved, wait a few seconds, press Home, kill the game's process and reopen it.
+
+## Level-complete screen
+The bot recognises the yellow "Next" button on the "Great!" screen. It ends a level as soon as
+that screen appears (so the dimmed board isn't misread as "Colours unclear"), and in AUTO it taps
+Next - after the game reopens (KILL AD) or straight away (KILL AD off).

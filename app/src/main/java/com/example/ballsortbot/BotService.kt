@@ -16,6 +16,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -35,7 +36,7 @@ import kotlin.math.abs
 class BotService : AccessibilityService() {
 
     private enum class Res { DONE, FAILED, STOPPED }
-    private class Look(val shotOk: Boolean, val board: Board?)
+    private class Look(val shotOk: Boolean, val board: Board?, val next: Pair<Int, Int>? = null)
 
     private val main = Handler(Looper.getMainLooper())
     private var wm: WindowManager? = null
@@ -285,9 +286,23 @@ class BotService : AccessibilityService() {
         Thread(null, r, "ballsort-bot", 64L * 1024 * 1024).start()
     }
 
+    private fun usable(p: String?): Boolean =
+        p != null && p != packageName && p != "com.android.systemui" &&
+            !p.contains("inputmethod") && !p.contains("launcher")
+
+    /** The app chosen in the settings screen, otherwise whatever game is on screen. */
     private fun detectGamePackage(): String? {
+        GameApp.get(this)?.let { return it }
         val p = rootInActiveWindow?.packageName?.toString()
-        if (p != null && p != packageName && p != "com.android.systemui") return p
+        if (usable(p)) return p
+        try {
+            for (w in windows) {
+                val pk = w.root?.packageName?.toString()
+                if (usable(pk)) return pk
+            }
+        } catch (e: Exception) {
+            log("window scan failed: " + e.message)
+        }
         return lastPkg
     }
 
@@ -300,48 +315,78 @@ class BotService : AccessibilityService() {
     }
 
     private fun session(dry: Boolean, auto: Boolean, pkg: String?) {
+        var fails = 0
         do {
             val res = playLevel(dry)
-            if (dry || res != Res.DONE) return
-            if (killAds) {
-                if (pkg == null) {
-                    say("Level done (couldn't tell which app to restart)")
+            if (dry || cancel || res == Res.STOPPED) break
+            if (res == Res.FAILED) {
+                // AUTO should keep going: the usual cause is the board still loading or a popup.
+                fails++
+                if (!auto || fails > 3) {
+                    if (auto) say("Giving up after 3 failed tries (see LOG)")
                     return
                 }
-                say("Level done - waiting for the ad...")
-                sleepCancelable(Config.AD_WAIT_MS)
-                if (cancel) return
-                restartGame(pkg)
+                say("Couldn't play that - retrying ($fails/3)...")
+                sleepCancelable(2500)
+                continue
+            }
+            fails = 0
+            if (killAds) {
+                val target = pkg ?: detectGamePackage()
+                if (target == null) {
+                    say("Level done, but I don't know which app to restart - pick it in the BallSort app")
+                    return
+                }
+                say("Level done - closing the game to skip the ad...")
+                sleepCancelable(Speeds.get(this).adWaitMs)
+                if (cancel) break
+                if (!restartGame(target)) return
                 if (auto) {
                     say("Waiting for the game to load...")
                     sleepCancelable(Config.RELAUNCH_WAIT_MS)
+                    // The game may reopen on the level-complete screen: tap Next, if it is there.
+                    lookStable(0, Speeds.get(this), 6, 1000, true)
                 }
             } else if (auto) {
                 say("Next level soon...")
-                sleepCancelable(3000)
+                sleepCancelable(1500)
+                lookStable(0, Speeds.get(this), 6, 1000, true)   // tap Next
             }
         } while (auto && !cancel)
         if (cancel) say("Stopped")
     }
 
-    private fun restartGame(pkg: String) {
+    private fun restartGame(pkg: String): Boolean {
         say("Closing the game...")
         performGlobalAction(GLOBAL_ACTION_HOME)
-        sleepCancelable(2000)
-        try {
-            (getSystemService(ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(pkg)
-        } catch (e: Exception) {
-            log("kill failed: " + e.message)
-        }
         sleepCancelable(1500)
+        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        for (n in 1..2) {      // the first kill sometimes loses to the game still shutting down
+            try {
+                am.killBackgroundProcesses(pkg)
+            } catch (e: Exception) {
+                log("kill failed: " + e.message)
+            }
+            sleepCancelable(700)
+        }
         val i = packageManager.getLaunchIntentForPackage(pkg)
         if (i == null) {
-            say("Can't reopen the game")
-            return
+            say("Can't reopen the game ($pkg)")
+            return false
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            log("WARNING: 'Display over other apps' is off - Android may refuse to reopen the game")
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        startActivity(i)
-        say("Game reopened")
+        return try {
+            startActivity(i)
+            say("Game reopened")
+            true
+        } catch (e: Exception) {
+            say("Can't reopen the game - allow 'Display over other apps' in the BallSort app")
+            log("launch failed: " + e)
+            false
+        }
     }
 
     // ------------------------------------------------------------ playing
@@ -353,7 +398,35 @@ class BotService : AccessibilityService() {
             log("read error: " + e)
             null
         }
-        return Look(true, board)
+        val next = try {
+            Vision.findNext(bmp)
+        } catch (e: Exception) {
+            null
+        }
+        return Look(true, board, next)
+    }
+
+    /** Look until the board reads cleanly (the game may still be loading or animating). */
+    private fun lookStable(capHint: Int, sp: Speed, attempts: Int, waitMs: Long, tapNext: Boolean = false): Look {
+        var last = Look(false, null)
+        for (i in 0 until attempts) {
+            if (cancel) break
+            last = look(capHint, sp)
+            val nx = last.next
+            if (tapNext && nx != null) {
+                say("Level complete - tapping Next...")
+                tap(nx.first, nx.second, sp.tapMs)
+                sleepCancelable(1800)
+                continue
+            }
+            val b = last.board
+            if (last.shotOk && b != null && b.balanced) return last
+            if (i < attempts - 1) {
+                say("Waiting for the board (${i + 1}/$attempts)...")
+                sleepCancelable(waitMs)
+            }
+        }
+        return last
     }
 
     private fun doMove(board: Board, mv: IntArray, sp: Speed): Boolean {
@@ -376,7 +449,7 @@ class BotService : AccessibilityService() {
     private fun playLevel(dry: Boolean): Res {
         say("Reading board...")
         var sp = Speeds.get(this)
-        val l0 = look(0, sp)
+        val l0 = lookStable(0, sp, 10, 1000, !dry)
         if (!l0.shotOk) {
             say("Screenshot failed")
             return Res.FAILED
@@ -401,6 +474,13 @@ class BotService : AccessibilityService() {
                 return Res.DONE
             }
             if (!board.balanced && !dry) {
+                // maybe a ball is mid-animation: look again a few times before giving up
+                val again = lookStable(levelCap, sp, 4, 600)
+                val rb = again.board
+                if (rb != null && rb.balanced) {
+                    board = rb
+                    continue
+                }
                 say("Colours unclear - use DRY to check")
                 return Res.FAILED
             }
@@ -504,11 +584,15 @@ class BotService : AccessibilityService() {
                 return Res.FAILED
             }
             val nb = lk.board
+            // The "Great!" screen dims the board and has button-like shapes that can read as
+            // junk, so trust the Next button (or the plan) rather than the board here.
+            if (lk.next != null ||
+                (Solver.isSolved(projected, board.cap) && (nb == null || !nb.balanced))
+            ) {
+                say("Level finished")
+                return Res.DONE
+            }
             if (nb == null) {
-                if (Solver.isSolved(projected, board.cap)) {
-                    say("Level finished")
-                    return Res.DONE
-                }
                 say("Board unreadable mid-level (popup?)")
                 return Res.FAILED
             }
