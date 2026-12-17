@@ -30,7 +30,9 @@ class Editor(
         DELETE("DELETE", "Tap a tube box to delete it."),
         EMPTY("EMPTY", "Tap inside an EMPTY ball position. Tap two or three different ones."),
         HIDDEN("HIDDEN", "Only for '?' levels: tap the middle of a hidden ball."),
-        BUTTON("BUTTON", "Tap a Next / Play / close button. Only mark buttons that are NOT visible during play.")
+        BUTTON("BUTTON", "Tap a Next / close button. Only mark buttons that are NOT visible during play."),
+        START("START", "On the game's opening screen: tap the button that opens the level."),
+        RESET("RESET", "Tap the game's restart-level button (used by STUCK: RESET+EXIT / RETRY).")
     }
 
     private val w = shot.width
@@ -45,6 +47,7 @@ class Editor(
     private val status = TextView(context)
     private val bar = LinearLayout(context)
     private lateinit var singleChip: TextView
+    private lateinit var pauseChip: TextView
     private val canvasView = Picture(context)
 
     init {
@@ -102,8 +105,14 @@ class Editor(
             profile.single = !profile.single
             singleChip.text = singleLabel()
         }
-        row(toolChip(Tool.BUTTON), chip("BALLS -") { capacity(-1) }, chip("BALLS +") { capacity(1) },
+        row(chip("BALLS -") { capacity(-1) }, chip("BALLS +") { capacity(1) },
             chip("SQUARE -") { resizeSquare(-4) }, chip("SQUARE +") { resizeSquare(4) })
+        pauseChip = chip(pauseLabel()) {
+            val steps = listOf(0, 500, 1000, 1500, 2500)
+            profile.pauseMs = steps[(steps.indexOf(profile.pauseMs) + 1) % steps.size]
+            pauseChip.text = pauseLabel()
+        }
+        row(toolChip(Tool.BUTTON), toolChip(Tool.START), toolChip(Tool.RESET), pauseChip)
         row(chip("< LAYOUT") { turn(-1) }, chip("LAYOUT >") { turn(1) }, chip("NEW") { newLayout() },
             chip("REMOVE") { removeLayout() }, singleChip)
         row(chip("TEST") { runTest() }, chip("CLEAR MARKS") { clearMarks() }, chip("BAR UP/DOWN") { flip() },
@@ -112,6 +121,8 @@ class Editor(
     }
 
     private fun singleLabel() = if (profile.single) "1 BALL/TAP" else "GROUP/TAP"
+
+    private fun pauseLabel() = "PAUSE ${profile.pauseMs / 1000.0}s"
 
     private fun say(s: String) {
         status.text = "Layout ${index + 1}/${profile.layouts.size}: ${layout.tubes.size} tubes of ${layout.cap}. $s"
@@ -162,6 +173,8 @@ class Editor(
         profile.empties.clear()
         profile.hidden = null
         profile.buttons.clear()
+        profile.start = null
+        profile.reset = null
         changed("Empty, hidden and button marks cleared.")
     }
 
@@ -247,7 +260,15 @@ class Editor(
                 stroke(Color.YELLOW, 6f)
                 c.drawCircle(b.x.toFloat(), b.y.toFloat(), 40f, paint)
             }
+            profile.start?.let { marker(c, it.x, it.y, "START") }
+            profile.reset?.let { marker(c, it.x, it.y, "RESET") }
             draft?.let { stroke(Color.GREEN, 4f); c.drawRect(it, paint) }
+        }
+
+        private fun marker(c: Canvas, x: Int, y: Int, name: String) {
+            stroke(Color.CYAN, 6f)
+            c.drawCircle(x.toFloat(), y.toFloat(), 40f, paint)
+            label(c, name, x.toFloat(), y - 52f, 34f)
         }
 
         private fun stroke(color: Int, width: Float) {
@@ -352,6 +373,14 @@ class Editor(
                 Tool.BUTTON -> if (tapped) {
                     profile.buttons.add(PopButton(x, y, Reader.signature(pix, w, h, x, y)))
                     changed("Button saved. It will be tapped whenever it is on screen.")
+                }
+                Tool.START -> if (tapped) {
+                    profile.start = PopButton(x, y, Reader.signature(pix, w, h, x, y))
+                    changed("Start button saved. It is pressed after the game reopens.")
+                }
+                Tool.RESET -> if (tapped) {
+                    profile.reset = Pt(x, y)
+                    changed("Reset button saved.")
                 }
                 Tool.MOVE -> say(tool.help)
             }

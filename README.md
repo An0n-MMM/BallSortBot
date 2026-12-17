@@ -73,5 +73,16 @@ Rules assumed: move only onto the same colour or into an empty tube, all tubes i
 the same number, and each colour fills exactly one tube. Balls, blocks or water layers work if
 each position has a distinct flat colour under its square. Games with different rules will not.
 
-**Updating from the old build:** uninstall the old app once. This version ships a fixed signing
+## Selected tubes, start screens and stuck levels
+* A raised tube or lifted ball is spotted by comparing the space above each tube with how it
+  looked at the start of the level, then tapped again to put it down. Press SOLVE with
+  nothing selected. Draw boxes to just the top ball position, not the whole glass.
+* After every move the bot waits until the screen stops moving. For very slow pours raise
+  **PAUSE** in SETUP.
+* **START** (SETUP, on the game's opening screen): pressed after the game is reopened.
+* **RESET** (SETUP, during a level): the game's restart button.
+* **STUCK** chip on the panel, when a level can't be solved: STOP (stay put), EXIT (close the
+  game), RESET+EXIT, or RETRY (reset, reopen, try again, up to 5 times).
+
+**Updating from the first build:** uninstall the old app once. This version ships a fixed signing
 key, so later builds install over it.

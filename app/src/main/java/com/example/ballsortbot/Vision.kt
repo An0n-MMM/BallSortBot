@@ -35,7 +35,8 @@ class Board(
     val cap: Int,
     val balanced: Boolean,               // colour counts look sane (see assignColors)
     val hasHidden: Boolean,              // at least one "?" ball is on the board
-    val selected: Int = -1               // tube whose top ball is lifted (selected), or -1
+    val selected: Int = -1,              // tube that is raised (selected), or -1
+    val layout: Layout? = null           // the hand-made layout this was read with
 )
 
 private class Slot(val x: Double, val y: Double, val cols: List<IntArray?>)

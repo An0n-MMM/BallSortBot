@@ -21,6 +21,11 @@ object ProfileStore {
             val p = Profile()
             p.square = o.getInt("square")
             p.single = o.getBoolean("single")
+            p.pauseMs = o.optInt("pause", 0)
+            o.optJSONObject("start")?.let {
+                p.start = PopButton(it.getInt("x"), it.getInt("y"), ints(it.getJSONArray("look")))
+            }
+            o.optJSONArray("reset")?.let { p.reset = Pt(it.getInt(0), it.getInt(1)) }
             o.optJSONArray("hidden")?.let { p.hidden = ints(it) }
             val e = o.getJSONArray("empties")
             for (i in 0 until e.length()) p.empties.add(ints(e.getJSONArray(i)))
@@ -49,6 +54,9 @@ object ProfileStore {
         o.put("square", p.square)
         o.put("single", p.single)
         p.hidden?.let { o.put("hidden", ints(it)) }
+        o.put("pause", p.pauseMs)
+        p.start?.let { o.put("start", JSONObject().put("x", it.x).put("y", it.y).put("look", ints(it.look))) }
+        p.reset?.let { o.put("reset", ints(intArrayOf(it.x, it.y))) }
         o.put("empties", JSONArray().also { j -> p.empties.forEach { j.put(ints(it)) } })
         o.put("buttons", JSONArray().also { j ->
             p.buttons.forEach { j.put(JSONObject().put("x", it.x).put("y", it.y).put("look", ints(it.look))) }

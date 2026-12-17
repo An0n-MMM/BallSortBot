@@ -35,8 +35,11 @@ import kotlin.math.abs
 
 class BotService : AccessibilityService() {
 
-    private enum class Res { DONE, FAILED, STOPPED }
-    private class Look(val shotOk: Boolean, val board: Board?, val next: Pair<Int, Int>? = null)
+    private enum class Res { DONE, FAILED, STUCK, STOPPED }
+    private class Look(
+        val shotOk: Boolean, val board: Board?, val next: Pair<Int, Int>? = null,
+        val pix: IntArray? = null, val w: Int = 0, val h: Int = 0
+    )
 
     private val main = Handler(Looper.getMainLooper())
     private var wm: WindowManager? = null
@@ -53,6 +56,8 @@ class BotService : AccessibilityService() {
     private val logBuf = StringBuilder()
     private var profile: Profile? = null       // hand-made layouts for the game being played
     private var editor: Editor? = null
+    private var menu: Profile? = null          // buttons and marks, with or without layouts
+    private var locked: Layout? = null         // the layout of the level being played
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -188,7 +193,8 @@ class BotService : AccessibilityService() {
         val buttons1 = hrow(solve, auto)
         val row1 = hrow(handle, buttons1)
         val row2 = hrow(dry, stop, logChip)
-        val row4 = hrow(setup)
+        val stuck = chip("STUCK: " + OnStuck.labels[OnStuck.get(this)], 0xFF6D4C41.toInt())
+        val row4 = hrow(setup, stuck)
         val row3 = hrow(kill, speed)
         p.addView(row1)
         p.addView(row2)
@@ -208,6 +214,11 @@ class BotService : AccessibilityService() {
         params.y = (resources.displayMetrics.heightPixels * 0.07).toInt()
 
         setup.setOnClickListener { openEditor() }
+        stuck.setOnClickListener {
+            val label = OnStuck.labels[OnStuck.cycle(this)]
+            stuck.text = "STUCK: $label"
+            say("If a level can't be solved: $label")
+        }
         solve.setOnClickListener { start(false, false) }
         auto.setOnClickListener { start(false, true) }
         dry.setOnClickListener { start(true, false) }
@@ -308,7 +319,7 @@ class BotService : AccessibilityService() {
             closeEditor()
             say(
                 if (!save) "Setup cancelled"
-                else if (saved.layouts.isEmpty()) "No layouts: using auto-detect"
+                else if (saved.layouts.isEmpty()) "Saved. No layouts: using auto-detect"
                 else "Saved ${saved.layouts.size} layout(s) for this game"
             )
         }
@@ -345,7 +356,9 @@ class BotService : AccessibilityService() {
         cancel = false
         val pkg = detectGamePackage()
         val front = foregroundPackage()
-        profile = front?.let { ProfileStore.load(this, it) }?.takeIf { it.layouts.isNotEmpty() }
+        menu = front?.let { ProfileStore.load(this, it) }
+        profile = menu?.takeIf { it.layouts.isNotEmpty() }
+        locked = null
         log("=== start dry=$dry auto=$auto killAds=$killAds game=$pkg layouts=${profile?.layouts?.size ?: "auto"} ===")
         val r = Runnable {
             try {
@@ -390,9 +403,41 @@ class BotService : AccessibilityService() {
 
     private fun session(dry: Boolean, auto: Boolean, pkg: String?) {
         var fails = 0
-        do {
+        var stuck = 0
+        while (!cancel) {
             val res = playLevel(dry)
             if (dry || cancel || res == Res.STOPPED) break
+            val target = pkg ?: detectGamePackage()
+
+            if (res == Res.STUCK) {
+                val mode = OnStuck.get(this)
+                if (mode == OnStuck.STOP) return
+                val reset = menu?.reset
+                if (mode != OnStuck.EXIT) {
+                    if (reset == null) {
+                        log("no RESET button marked in SETUP - skipping reset")
+                    } else {
+                        say("Can't solve it - pressing reset...")
+                        tap(reset.x, reset.y, Speeds.get(this).tapMs)
+                        sleepCancelable(1500)
+                    }
+                }
+                if (cancel) break
+                if (mode != OnStuck.RETRY) {
+                    closeGame(target)
+                    say("Couldn't solve it - closed the game")
+                    return
+                }
+                if (++stuck > 5) {
+                    say("Still stuck after 5 retries")
+                    return
+                }
+                say("Retrying ($stuck/5)...")
+                if (target == null || !restartGame(target)) return
+                openLevel()
+                continue
+            }
+
             if (res == Res.FAILED) {
                 // AUTO should keep going: the usual cause is the board still loading or a popup.
                 fails++
@@ -404,9 +449,10 @@ class BotService : AccessibilityService() {
                 sleepCancelable(2500)
                 continue
             }
+
             fails = 0
+            stuck = 0
             if (killAds) {
-                val target = pkg ?: detectGamePackage()
                 if (target == null) {
                     say("Level done, but I don't know which app to restart - pick it in the BallSort app")
                     return
@@ -415,25 +461,58 @@ class BotService : AccessibilityService() {
                 sleepCancelable(Speeds.get(this).adWaitMs)
                 if (cancel) break
                 if (!restartGame(target)) return
-                if (auto) {
-                    say("Waiting for the game to load...")
-                    sleepCancelable(Config.RELAUNCH_WAIT_MS)
-                    // The game may reopen on the level-complete screen: tap Next, if it is there.
-                    lookStable(0, Speeds.get(this), 6, 1000, true)
-                }
+                // Get back into a level even when not in AUTO, so the next one is ready.
+                if (auto || menu?.start != null) openLevel()
             } else if (auto) {
                 say("Next level soon...")
                 sleepCancelable(1500)
                 lookStable(0, Speeds.get(this), 6, 1000, true)   // tap Next
             }
-        } while (auto && !cancel)
+            if (!auto) break
+        }
         if (cancel) say("Stopped")
     }
 
-    private fun restartGame(pkg: String): Boolean {
+    /** After a relaunch: get past the start screen (and any Next button) into a level. */
+    private fun openLevel() {
+        val sp = Speeds.get(this)
+        locked = null
+        say("Waiting for the game to load...")
+        val start = menu?.start
+        if (start == null) {
+            sleepCancelable(Config.RELAUNCH_WAIT_MS)
+            // The game may reopen on the level-complete screen: tap Next, if it is there.
+            lookStable(0, sp, 6, 1000, true)
+            return
+        }
+        sleepCancelable(2500)
+        var unreadable = 0
+        for (i in 1..20) {
+            if (cancel) return
+            val lk = look(0, sp)
+            val pix = lk.pix
+            val showing = pix != null && Reader.shows(pix, lk.w, lk.h, start)
+            val b = lk.board
+            if (lk.shotOk && !showing && b != null && b.balanced) return
+            unreadable++
+            val next = lk.next
+            if (next != null) {
+                tap(next.first, next.second, sp.tapMs)
+            } else if (showing || unreadable >= 3) {
+                // Matching the button also copes with slow loading; the fallback with animated ones.
+                say("Pressing start...")
+                tap(start.x, start.y, sp.tapMs)
+            }
+            sleepCancelable(1800)
+        }
+        log("start screen: no level appeared")
+    }
+
+    private fun closeGame(pkg: String?) {
         say("Closing the game...")
         performGlobalAction(GLOBAL_ACTION_HOME)
         sleepCancelable(1500)
+        if (pkg == null) return
         val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         for (n in 1..2) {      // the first kill sometimes loses to the game still shutting down
             try {
@@ -443,6 +522,10 @@ class BotService : AccessibilityService() {
             }
             sleepCancelable(700)
         }
+    }
+
+    private fun restartGame(pkg: String): Boolean {
+        closeGame(pkg)
         val i = packageManager.getLaunchIntentForPackage(pkg)
         if (i == null) {
             say("Can't reopen the game ($pkg)")
@@ -474,12 +557,21 @@ class BotService : AccessibilityService() {
             log("read error: " + e)
             null
         }
-        val next = try {
+        var next = try {
             Vision.findNext(bmp)
         } catch (e: Exception) {
             null
         }
-        return Look(true, board, next)
+        val marks = menu
+        if (marks == null || (marks.start == null && marks.buttons.isEmpty())) {
+            return Look(true, board, next)
+        }
+        val w = bmp.width
+        val h = bmp.height
+        val pix = IntArray(w * h)
+        bmp.getPixels(pix, 0, w, 0, 0, w, h)
+        next = Reader.findButton(pix, w, h, marks) ?: next
+        return Look(true, board, next, pix, w, h)
     }
 
     private fun lookWithLayouts(bmp: Bitmap, mine: Profile): Look {
@@ -488,7 +580,10 @@ class BotService : AccessibilityService() {
         val pix = IntArray(w * h)
         bmp.getPixels(pix, 0, w, 0, 0, w, h)
         return try {
-            Look(true, Reader.read(pix, w, h, mine), Reader.findButton(pix, w, h, mine))
+            val fixed = locked
+            val board = if (fixed != null) Reader.readLayout(pix, w, h, mine, fixed)
+            else Reader.read(pix, w, h, mine)
+            Look(true, board, Reader.findButton(pix, w, h, mine), pix, w, h)
         } catch (e: Exception) {
             log("read error: " + e)
             Look(true, null)
@@ -509,13 +604,53 @@ class BotService : AccessibilityService() {
                 continue
             }
             val b = last.board
-            if (last.shotOk && b != null && b.balanced) return last
+            if (last.shotOk && b != null && (b.balanced || b.selected >= 0)) return last
             if (i < attempts - 1) {
                 say("Waiting for the board (${i + 1}/$attempts)...")
                 sleepCancelable(waitMs)
             }
         }
         return last
+    }
+
+    /** Layout mode: keep looking until two screenshots match, so pours and hops have finished. */
+    private fun settle(capHint: Int, sp: Speed): Look {
+        var before: IntArray? = null
+        var last = Look(false, null)
+        for (i in 0 until 12) {
+            if (cancel) break
+            val lk = look(capHint, sp)
+            val pix = lk.pix
+            val layout = locked
+            if (lk.shotOk) last = lk
+            if (lk.shotOk && pix != null && layout != null) {
+                val now = Reader.motion(pix, lk.w, lk.h, layout)
+                val old = before
+                if (old != null && Reader.difference(old, now) < 0.004) return lk
+                before = now
+            }
+            Thread.sleep(350)
+        }
+        return last
+    }
+
+    /**
+     * The board reads wrong and no raised tube was spotted: a tube may still be selected.
+     * Tap the last source once; if that doesn't help, undo that tap and try the destination.
+     */
+    private fun recover(board: Board, mv: IntArray, sp: Speed): Board? {
+        val from = board.taps[mv[0]]
+        val to = board.taps[mv[1]]
+        for (taps in listOf(listOf(from), listOf(from, to))) {
+            if (cancel) return null
+            for (t in taps) {
+                tap(t.first, t.second, sp.tapMs)
+                sleepCancelable(sp.moveWaitMs)
+            }
+            val b = settle(board.cap, sp).board
+            if (b != null && (b.balanced || b.selected >= 0)) return b
+        }
+        return null
     }
 
     private fun doMove(board: Board, mv: IntArray, sp: Speed): Boolean {
@@ -527,8 +662,9 @@ class BotService : AccessibilityService() {
             if (!tap(a.first, a.second, sp.tapMs)) return false
             Thread.sleep(sp.tapGapMs)
             if (!tap(b.first, b.second, sp.tapMs)) return false
-            if (n < times) Thread.sleep(sp.moveWaitMs)
+            if (n < times) Thread.sleep(sp.moveWaitMs + (profile?.pauseMs ?: 0).toLong())
         }
+        Thread.sleep((profile?.pauseMs ?: 0).toLong())
         return true
     }
 
@@ -549,6 +685,9 @@ class BotService : AccessibilityService() {
     private fun playLevel(dry: Boolean): Res {
         say("Reading board...")
         var sp = Speeds.get(this)
+        locked = null
+        var lastMove: IntArray? = null
+        var misses = 0
         val l0 = lookStable(0, sp, 10, 1000, !dry)
         if (!l0.shotOk) {
             say("Screenshot failed")
@@ -559,6 +698,14 @@ class BotService : AccessibilityService() {
             return Res.FAILED
         }
         val levelCap = board.cap
+        // Stick to this arrangement for the whole level, and remember how it looks at rest.
+        board.layout?.let { layout ->
+            locked = layout
+            val pix = l0.pix
+            if (pix != null && board.balanced && board.selected < 0) {
+                layout.rest = Reader.above(pix, l0.w, l0.h, layout)
+            }
+        }
         var plan: List<IntArray> = emptyList()
         var idx = 0
         var expected = ""
@@ -584,10 +731,10 @@ class BotService : AccessibilityService() {
                 say("Ball left selected - putting it back...")
                 log("lifted ball in tube ${board.selected + 1}; putting it back (try $deselects)")
                 // try 1: tap the same tube again; try 2: tap empty space; then alternate
-                val tp = if (deselects % 2 == 1) board.taps[board.selected] else board.safe
+                val tp = if (deselects % 2 == 1 || board.safe.first < 0) board.taps[board.selected] else board.safe
                 tap(tp.first, tp.second, sp.tapMs)
                 sleepCancelable(sp.moveWaitMs + 200)
-                val again = look(levelCap, sp)
+                val again = if (profile != null) settle(levelCap, sp) else look(levelCap, sp)
                 val rb = again.board
                 if (!again.shotOk || rb == null) {
                     say("Board unreadable after putting the ball back")
@@ -604,9 +751,19 @@ class BotService : AccessibilityService() {
                 // maybe a ball is mid-animation: look again a few times before giving up
                 val again = lookStable(levelCap, sp, 4, 600)
                 val rb = again.board
-                if (rb != null && rb.balanced) {
+                if (rb != null && (rb.balanced || rb.selected >= 0)) {
                     board = rb
                     continue
+                }
+                val mv = lastMove
+                if (mv != null && profile != null) {
+                    say("Board looks wrong - checking for a selected tube...")
+                    lastMove = null
+                    val fixed = recover(board, mv, sp)
+                    if (fixed != null) {
+                        board = fixed
+                        continue
+                    }
                 }
                 say("Colours unclear - use DRY to check")
                 return Res.FAILED
@@ -641,7 +798,7 @@ class BotService : AccessibilityService() {
                 }
                 if (mv == null) {
                     say("Stuck - no new move to try")
-                    return Res.FAILED
+                    return Res.STUCK
                 }
                 log("hidden-level move: ${mv[0] + 1}>${mv[1] + 1}")
                 say("Move ${mv[0] + 1} > ${mv[1] + 1} ($hid hidden)")
@@ -650,6 +807,7 @@ class BotService : AccessibilityService() {
                     say("Tap failed")
                     return Res.FAILED
                 }
+                lastMove = mv
                 projected = Solver.applyMove(board.state, mv)
             } else {
                 // ---------------- everything visible: full plan
@@ -665,7 +823,7 @@ class BotService : AccessibilityService() {
                     val sol = Solver.solve(board.state, board.cap)
                     if (sol == null) {
                         say("No solution found")
-                        return Res.FAILED
+                        return Res.STUCK
                     }
                     plan = sol
                     idx = 0
@@ -688,24 +846,27 @@ class BotService : AccessibilityService() {
                 // play up to `verifyEvery` moves before looking at the screen again
                 projected = board.state
                 var done = 0
-                while (idx < plan.size && done < sp.verifyEvery && !cancel) {
+                // Layout games can animate slowly, so check after every move there.
+                val every = if (profile != null) 1 else sp.verifyEvery
+                while (idx < plan.size && done < every && !cancel) {
                     val mv = plan[idx]
                     say("Move ${idx + 1}/${plan.size}")
                     if (!doMove(board, mv, sp)) {
                         say("Tap failed")
                         return Res.FAILED
                     }
+                    lastMove = mv
                     projected = Solver.applyMove(projected, mv)
                     idx++
                     done++
-                    if (idx < plan.size && done < sp.verifyEvery) Thread.sleep(sp.moveWaitMs)
+                    if (idx < plan.size && done < every) Thread.sleep(sp.moveWaitMs)
                 }
                 if (cancel) break
                 expected = Solver.canonical(projected)
             }
 
             Thread.sleep(sp.moveWaitMs)
-            val lk = look(levelCap, sp)
+            val lk = if (profile != null) settle(levelCap, sp) else look(levelCap, sp)
             if (!lk.shotOk) {
                 say("Screenshot failed")
                 return Res.FAILED
@@ -714,7 +875,7 @@ class BotService : AccessibilityService() {
             // The "Great!" screen dims the board and has button-like shapes that can read as
             // junk, so trust the Next button (or the plan) rather than the board here.
             if (lk.next != null ||
-                (Solver.isSolved(projected, board.cap) && (nb == null || !nb.balanced))
+                (Solver.isSolved(projected, board.cap) && (nb == null || (!nb.balanced && nb.selected < 0)))
             ) {
                 say("Level finished")
                 return Res.DONE
@@ -722,6 +883,16 @@ class BotService : AccessibilityService() {
             if (nb == null) {
                 say("Board unreadable mid-level (popup?)")
                 return Res.FAILED
+            }
+            // A move that didn't register must stay available to try again.
+            if (board.hasHidden && Solver.canonical(nb.state) == Solver.canonical(board.state)) {
+                visited.remove(Solver.canonical(projected))
+                if (++misses > 5) {
+                    say("Moves aren't registering - check GROUP/TAP and PAUSE in SETUP")
+                    return Res.FAILED
+                }
+            } else {
+                misses = 0
             }
             board = nb
         }

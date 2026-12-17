@@ -57,3 +57,21 @@ object GameApp {
         ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).edit().putString(KEY, pkg).apply()
     }
 }
+
+/** What to do when a level can't be solved. */
+object OnStuck {
+    const val STOP = 0
+    const val EXIT = 1
+    const val RESET_EXIT = 2
+    const val RETRY = 3
+    val labels = listOf("STOP", "EXIT", "RESET+EXIT", "RETRY")
+
+    fun get(ctx: Context): Int =
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).getInt("on_stuck", STOP)
+
+    fun cycle(ctx: Context): Int {
+        val next = (get(ctx) + 1) % labels.size
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).edit().putInt("on_stuck", next).apply()
+        return next
+    }
+}
