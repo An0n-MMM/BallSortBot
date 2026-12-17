@@ -84,5 +84,11 @@ each position has a distinct flat colour under its square. Games with different 
 * **STUCK** chip on the panel, when a level can't be solved: STOP (stay put), EXIT (close the
   game), RESET+EXIT, or RETRY (reset, reopen, try again, up to 5 times).
 
+## WAIT switch
+**WAIT: ON** (default) lets each animation finish. **WAIT: OFF** plays the whole solution
+without pausing, then checks the screen. If the game drops taps, the bot puts down any
+selected tube and replans, and after two misses it waits again for the rest of that level.
+Hidden levels always wait, because the bot has to see each revealed ball.
+
 **Updating from the first build:** uninstall the old app once. This version ships a fixed signing
 key, so later builds install over it.

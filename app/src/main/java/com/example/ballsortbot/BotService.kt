@@ -194,7 +194,8 @@ class BotService : AccessibilityService() {
         val row1 = hrow(handle, buttons1)
         val row2 = hrow(dry, stop, logChip)
         val stuck = chip("STUCK: " + OnStuck.labels[OnStuck.get(this)], 0xFF6D4C41.toInt())
-        val row4 = hrow(setup, stuck)
+        val wait = chip(if (Waiting.on(this)) "WAIT: ON" else "WAIT: OFF", 0xFF455A64.toInt())
+        val row4 = hrow(setup, stuck, wait)
         val row3 = hrow(kill, speed)
         p.addView(row1)
         p.addView(row2)
@@ -214,6 +215,11 @@ class BotService : AccessibilityService() {
         params.y = (resources.displayMetrics.heightPixels * 0.07).toInt()
 
         setup.setOnClickListener { openEditor() }
+        wait.setOnClickListener {
+            val on = Waiting.toggle(this)
+            wait.text = if (on) "WAIT: ON" else "WAIT: OFF"
+            say(if (on) "Waiting for animations" else "Tapping through animations")
+        }
         stuck.setOnClickListener {
             val label = OnStuck.labels[OnStuck.cycle(this)]
             stuck.text = "STUCK: $label"
@@ -653,7 +659,7 @@ class BotService : AccessibilityService() {
         return null
     }
 
-    private fun doMove(board: Board, mv: IntArray, sp: Speed): Boolean {
+    private fun doMove(board: Board, mv: IntArray, sp: Speed, rush: Boolean = false): Boolean {
         val a = board.taps[mv[0]]
         val b = board.taps[mv[1]]
         // Some games move one ball per pair of taps, so a run of n needs n pairs.
@@ -662,9 +668,9 @@ class BotService : AccessibilityService() {
             if (!tap(a.first, a.second, sp.tapMs)) return false
             Thread.sleep(sp.tapGapMs)
             if (!tap(b.first, b.second, sp.tapMs)) return false
-            if (n < times) Thread.sleep(sp.moveWaitMs + (profile?.pauseMs ?: 0).toLong())
+            if (n < times) Thread.sleep(if (rush) sp.tapGapMs else sp.moveWaitMs + (profile?.pauseMs ?: 0).toLong())
         }
-        Thread.sleep((profile?.pauseMs ?: 0).toLong())
+        if (!rush) Thread.sleep((profile?.pauseMs ?: 0).toLong())
         return true
     }
 
@@ -688,6 +694,7 @@ class BotService : AccessibilityService() {
         locked = null
         var lastMove: IntArray? = null
         var misses = 0
+        var mismatches = 0          // with WAIT off: times the game didn't keep up
         val l0 = lookStable(0, sp, 10, 1000, !dry)
         if (!l0.shotOk) {
             say("Screenshot failed")
@@ -813,6 +820,7 @@ class BotService : AccessibilityService() {
                 // ---------------- everything visible: full plan
                 if (plan.isEmpty() || idx >= plan.size || Solver.canonical(board.state) != expected) {
                     if (plan.isNotEmpty()) {
+                        mismatches++
                         replans++
                         log("board differs from the plan - replanning ($replans)")
                         if (replans > Config.MAX_REPLANS) {
@@ -847,11 +855,14 @@ class BotService : AccessibilityService() {
                 projected = board.state
                 var done = 0
                 // Layout games can animate slowly, so check after every move there.
-                val every = if (profile != null) 1 else sp.verifyEvery
+                // WAIT off: play the whole plan without looking, then check once at the end.
+                // If the game twice fails to keep up, wait again for the rest of this level.
+                val rush = !Waiting.on(this) && mismatches < 2
+                val every = if (rush) plan.size else if (profile != null) 1 else sp.verifyEvery
                 while (idx < plan.size && done < every && !cancel) {
                     val mv = plan[idx]
                     say("Move ${idx + 1}/${plan.size}")
-                    if (!doMove(board, mv, sp)) {
+                    if (!doMove(board, mv, sp, rush)) {
                         say("Tap failed")
                         return Res.FAILED
                     }
@@ -859,7 +870,7 @@ class BotService : AccessibilityService() {
                     projected = Solver.applyMove(projected, mv)
                     idx++
                     done++
-                    if (idx < plan.size && done < every) Thread.sleep(sp.moveWaitMs)
+                    if (idx < plan.size && done < every) Thread.sleep(if (rush) sp.tapGapMs else sp.moveWaitMs)
                 }
                 if (cancel) break
                 expected = Solver.canonical(projected)

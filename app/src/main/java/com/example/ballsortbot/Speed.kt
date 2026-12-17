@@ -75,3 +75,15 @@ object OnStuck {
         return next
     }
 }
+
+/** WAIT ON: let animations finish after each move. OFF: keep tapping while they play. */
+object Waiting {
+    fun on(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).getBoolean("wait_anim", true)
+
+    fun toggle(ctx: Context): Boolean {
+        val next = !on(ctx)
+        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).edit().putBoolean("wait_anim", next).apply()
+        return next
+    }
+}
