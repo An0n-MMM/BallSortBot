@@ -90,5 +90,13 @@ without pausing, then checks the screen. If the game drops taps, the bot puts do
 selected tube and replans, and after two misses it waits again for the rest of that level.
 Hidden levels always wait, because the bot has to see each revealed ball.
 
+## Tubes that move, appear or disappear
+The bot learns the tube outline from your boxes and searches the screen for it, so shifted
+rows and extra tubes are picked up. To switch this on, open **SETUP** on a level where the
+boxes line up and tap **SAVE**. **FIND** in SETUP does the same search on demand: box two tubes
+(one empty, one full), tap FIND, check the result. All tubes must look alike and hold the same
+number; a short bonus tube isn't supported. If a tube is added while the bot is stopped, just
+press SOLVE again.
+
 **Updating from the first build:** uninstall the old app once. This version ships a fixed signing
 key, so later builds install over it.

@@ -58,6 +58,7 @@ class BotService : AccessibilityService() {
     private var editor: Editor? = null
     private var menu: Profile? = null          // buttons and marks, with or without layouts
     private var locked: Layout? = null         // the layout of the level being played
+    private var levelBalls = 0                 // balls on the level being played
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -587,8 +588,23 @@ class BotService : AccessibilityService() {
         bmp.getPixels(pix, 0, w, 0, 0, w, h)
         return try {
             val fixed = locked
-            val board = if (fixed != null) Reader.readLayout(pix, w, h, mine, fixed)
+            var board = if (fixed != null) Reader.readLayout(pix, w, h, mine, fixed)
             else Reader.read(pix, w, h, mine)
+            // Tubes added or moved mid-level: the old positions stop making sense, so search again.
+            if (fixed != null && mine.shapes.isNotEmpty() && board?.balanced != true &&
+                (board == null || board.selected < 0)
+            ) {
+                val again = Reader.read(pix, w, h, mine)
+                val moved = again?.layout
+                // Never accept a reading that has lost balls (a missed tube).
+                if (again != null && again.balanced && moved != null &&
+                    again.state.sumOf { it.size } >= levelBalls
+                ) {
+                    log("tubes moved: now ${again.state.size}")
+                    locked = moved
+                    board = again
+                }
+            }
             Look(true, board, Reader.findButton(pix, w, h, mine), pix, w, h)
         } catch (e: Exception) {
             log("read error: " + e)
@@ -692,6 +708,7 @@ class BotService : AccessibilityService() {
         say("Reading board...")
         var sp = Speeds.get(this)
         locked = null
+        levelBalls = 0
         var lastMove: IntArray? = null
         var misses = 0
         var mismatches = 0          // with WAIT off: times the game didn't keep up
@@ -705,6 +722,7 @@ class BotService : AccessibilityService() {
             return Res.FAILED
         }
         val levelCap = board.cap
+        levelBalls = board.state.sumOf { it.size }
         // Stick to this arrangement for the whole level, and remember how it looks at rest.
         board.layout?.let { layout ->
             locked = layout
@@ -763,7 +781,7 @@ class BotService : AccessibilityService() {
                     continue
                 }
                 val mv = lastMove
-                if (mv != null && profile != null) {
+                if (mv != null && profile != null && mv[0] < board.taps.size && mv[1] < board.taps.size) {
                     say("Board looks wrong - checking for a selected tube...")
                     lastMove = null
                     val fixed = recover(board, mv, sp)

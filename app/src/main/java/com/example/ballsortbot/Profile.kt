@@ -42,6 +42,7 @@ class PopButton(val x: Int, val y: Int, val look: IntArray)
 /** Everything set up by hand for one game. */
 class Profile {
     val layouts = ArrayList<Layout>()
+    val shapes = ArrayList<TubeShape>()     // tube outlines, to find tubes that have moved
     val empties = ArrayList<IntArray>()     // colours of an empty position
     var hidden: IntArray? = null            // colour of a "?" ball, if the game has them
     val buttons = ArrayList<PopButton>()
@@ -205,8 +206,15 @@ object Reader {
         return Board(state, taps, palette, Pair(-1, -1), layout.cap, balanced, hasHidden, selected, layout)
     }
 
-    /** Try every saved layout: a sensible reading wins, then the one that sees the most balls. */
-    fun read(pix: IntArray, w: Int, h: Int, profile: Profile): Board? =
-        profile.layouts.mapNotNull { readLayout(pix, w, h, profile, it) }
-            .maxByOrNull { (if (it.balanced) 100000 else 0) + it.state.sumOf { t -> t.size } }
+    /**
+     * Try every saved layout, and the tubes found by their outline (for when tubes were added,
+     * removed or shifted). A sensible reading wins, then most balls, then most tubes.
+     */
+    fun read(pix: IntArray, w: Int, h: Int, profile: Profile): Board? {
+        val found = profile.shapes.mapNotNull { TubeFinder.find(pix, w, h, it) }
+        return (profile.layouts + found).mapNotNull { readLayout(pix, w, h, profile, it) }
+            .maxByOrNull {
+                (if (it.balanced) 1000000 else 0) + it.state.sumOf { t -> t.size } * 100 + it.state.size
+            }
+    }
 }

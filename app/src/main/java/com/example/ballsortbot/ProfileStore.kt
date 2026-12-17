@@ -32,6 +32,12 @@ object ProfileStore {
             for (b in objects(o.getJSONArray("buttons"))) {
                 p.buttons.add(PopButton(b.getInt("x"), b.getInt("y"), ints(b.getJSONArray("look"))))
             }
+            o.optJSONArray("shapes")?.let { all ->
+                for (s in objects(all)) {
+                    p.shapes.add(TubeShape(s.getInt("cap"), s.getInt("w"), s.getInt("h"),
+                        ints(s.getJSONArray("slots")), ints(s.getJSONArray("points"))))
+                }
+            }
             for (l in objects(o.getJSONArray("layouts"))) {
                 val layout = Layout(l.getInt("cap"))
                 for (t in objects(l.getJSONArray("tubes"))) {
@@ -60,6 +66,12 @@ object ProfileStore {
         o.put("empties", JSONArray().also { j -> p.empties.forEach { j.put(ints(it)) } })
         o.put("buttons", JSONArray().also { j ->
             p.buttons.forEach { j.put(JSONObject().put("x", it.x).put("y", it.y).put("look", ints(it.look))) }
+        })
+        o.put("shapes", JSONArray().also { j ->
+            for (s in p.shapes) {
+                j.put(JSONObject().put("cap", s.cap).put("w", s.width).put("h", s.height)
+                    .put("slots", ints(s.slots)).put("points", ints(s.points)))
+            }
         })
         o.put("layouts", JSONArray().also { j ->
             for (l in p.layouts) {

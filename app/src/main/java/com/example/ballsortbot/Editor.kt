@@ -115,7 +115,7 @@ class Editor(
         row(toolChip(Tool.BUTTON), toolChip(Tool.START), toolChip(Tool.RESET), pauseChip)
         row(chip("< LAYOUT") { turn(-1) }, chip("LAYOUT >") { turn(1) }, chip("NEW") { newLayout() },
             chip("REMOVE") { removeLayout() }, singleChip)
-        row(chip("TEST") { runTest() }, chip("CLEAR MARKS") { clearMarks() }, chip("BAR UP/DOWN") { flip() },
+        row(chip("TEST") { runTest() }, chip("FIND") { findTubes() }, chip("CLEAR") { clearMarks() }, chip("BAR UP/DOWN") { flip() },
             chip("CANCEL") { onClose(false) }, chip("SAVE") { save() })
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
     }
@@ -173,6 +173,7 @@ class Editor(
         profile.empties.clear()
         profile.hidden = null
         profile.buttons.clear()
+        profile.shapes.clear()
         profile.start = null
         profile.reset = null
         changed("Empty, hidden and button marks cleared.")
@@ -205,6 +206,31 @@ class Editor(
         canvasView.invalidate()
     }
 
+    /** Remember what this layout's tubes look like. Only trustworthy if the boxes line up. */
+    private fun learnShape(): TubeShape? {
+        val shape = TubeFinder.learn(pix, w, h, layout) ?: return null
+        profile.shapes.removeAll { it.cap == shape.cap }
+        profile.shapes.add(shape)
+        return shape
+    }
+
+    /** Draw two or more tubes by hand, then this finds the rest. */
+    private fun findTubes() {
+        val shape = if (layout.tubes.size >= 2) learnShape()
+        else profile.shapes.firstOrNull { it.cap == layout.cap }
+        if (shape == null) {
+            say("Box at least 2 tubes first (one empty and one full is best).")
+            return
+        }
+        val found = TubeFinder.find(pix, w, h, shape)
+        if (found == null || found.tubes.size < layout.tubes.size) {
+            say("Couldn't find more. Check the boxes line up, or tap to add them.")
+            return
+        }
+        profile.layouts[index] = found
+        changed("Found ${found.tubes.size} tubes. Check them, DELETE any extras, then SAVE.")
+    }
+
     private fun save() {
         val used = profile.layouts.filter { it.tubes.isNotEmpty() }
         if (used.isNotEmpty() && profile.empties.isEmpty()) {
@@ -215,6 +241,8 @@ class Editor(
             say("A layout needs at least 2 tubes.")
             return
         }
+        // Learn the outline from the layout on screen, if it reads correctly here.
+        if (layout in used && Reader.readLayout(pix, w, h, profile, layout)?.balanced == true) learnShape()
         profile.layouts.retainAll(used.toSet())
         onClose(true)
     }
