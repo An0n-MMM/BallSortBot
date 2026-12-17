@@ -524,7 +524,7 @@ object Vision {
      * Board with hidden balls: colour counts can't be checked that way (most balls are unseen), so
      * use a fixed tolerance and only check that nothing is over-full / over-numerous.
      */
-    private fun assignColors(
+    internal fun assignColors(
         colors: List<IntArray>, cap: Int, hasHidden: Boolean, totalBalls: Int
     ): Triple<List<Int>, List<IntArray>, Boolean> {
         if (hasHidden) {

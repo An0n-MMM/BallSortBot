@@ -105,7 +105,14 @@ class MainActivity : Activity() {
             "   Hidden ('?') levels are played one move at a time: the bot re-reads the board after every move because each move can reveal a ball.\n" +
             "3. Use DRY first to check the status line says tubes/colours look right.\n" +
             "4. 'Display over other apps' is only needed so the app can reopen the game after closing it (KILL AD).\n" +
-            "5. LOG copies the run log to the clipboard so you can paste it into chat."
+            "5. LOG copies the run log to the clipboard so you can paste it into chat.\n" +
+            "\nOTHER GAMES (SETUP)\n" +
+            "Open the game on a fresh level and tap SETUP on the panel:\n" +
+            "- TUBE: drag a box over one tube's ball area, then tap the other tubes to copy it.\n" +
+            "- BALLS -/+: balls per tube. MOVE: nudge squares so each sits on a ball.\n" +
+            "- EMPTY: tap a few empty positions. HIDDEN: tap a '?' ball if the game has them.\n" +
+            "- GROUP/TAP or 1 BALL/TAP: how the game moves matching balls.\n" +
+            "- TEST, then SAVE. Use NEW for each different tube arrangement."
         root.addView(help)
 
         val scroll = ScrollView(this)

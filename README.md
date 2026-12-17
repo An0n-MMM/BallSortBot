@@ -50,3 +50,28 @@ solved, wait a few seconds, press Home, kill the game's process and reopen it.
 The bot recognises the yellow "Next" button on the "Great!" screen. It ends a level as soon as
 that screen appears (so the dimmed board isn't misread as "Colours unclear"), and in AUTO it taps
 Next - after the game reopens (KILL AD) or straight away (KILL AD off).
+
+## Other sorting games (SETUP)
+Without a setup the bot auto-detects the original game, as before. For any other game:
+
+1. Open it on a **fresh level** and tap **SETUP**. The screen freezes with a toolbar.
+2. **TUBE**: drag a box around one tube's ball area (bottom of the lowest ball to the top of
+   the highest position). Tap the other tubes, empty ones too, to copy the box.
+3. **BALLS -/+** sets balls per tube. **SQUARE -/+** and **MOVE** put each square on a ball.
+4. **EMPTY**: tap two or three empty positions. **HIDDEN**: tap a "?" ball, if the game has them.
+5. **GROUP/TAP** / **1 BALL/TAP**: whether one move carries all matching top balls, or one.
+6. **TEST**: each square shows a letter (colour), `-` (empty) or `?`. Then **SAVE**.
+7. A level with a different arrangement: **SETUP** again, **NEW**. The bot picks the layout
+   that reads correctly.
+8. **BUTTON** (optional): on the win screen or menu, open SETUP and mark Next / Play so AUTO
+   can carry on. Then **SAVE**.
+
+Layouts are saved per game. **REMOVE** every layout and SAVE to go back to auto-detect.
+If you play several games, leave "game app" on Auto-detect so KILL AD reopens the right one.
+
+Rules assumed: move only onto the same colour or into an empty tube, all tubes in a level hold
+the same number, and each colour fills exactly one tube. Balls, blocks or water layers work if
+each position has a distinct flat colour under its square. Games with different rules will not.
+
+**Updating from the old build:** uninstall the old app once. This version ships a fixed signing
+key, so later builds install over it.

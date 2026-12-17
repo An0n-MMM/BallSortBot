@@ -51,6 +51,8 @@ class BotService : AccessibilityService() {
     @Volatile private var lastPkg: String? = null
 
     private val logBuf = StringBuilder()
+    private var profile: Profile? = null       // hand-made layouts for the game being played
+    private var editor: Editor? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -70,6 +72,7 @@ class BotService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         cancel = true
+        closeEditor()
         panel?.let { try { wm?.removeView(it) } catch (e: Exception) { } }
         panel = null
         return super.onUnbind(intent)
@@ -179,15 +182,18 @@ class BotService : AccessibilityService() {
         val stop = chip("STOP", 0xFFC0392B.toInt())
         val logChip = chip("LOG", 0xFF777777.toInt())
         val kill = chip("KILL AD: ON", 0xFFD68910.toInt())
+        val setup = chip("SETUP", 0xFF00838F.toInt())
         val speed = chip("SPEED: " + Speeds.get(this).label.uppercase(Locale.US), 0xFF16A085.toInt())
 
         val buttons1 = hrow(solve, auto)
         val row1 = hrow(handle, buttons1)
         val row2 = hrow(dry, stop, logChip)
+        val row4 = hrow(setup)
         val row3 = hrow(kill, speed)
         p.addView(row1)
         p.addView(row2)
         p.addView(row3)
+        p.addView(row4)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -201,6 +207,7 @@ class BotService : AccessibilityService() {
         params.x = dp(8)
         params.y = (resources.displayMetrics.heightPixels * 0.07).toInt()
 
+        setup.setOnClickListener { openEditor() }
         solve.setOnClickListener { start(false, false) }
         auto.setOnClickListener { start(false, true) }
         dry.setOnClickListener { start(true, false) }
@@ -249,7 +256,7 @@ class BotService : AccessibilityService() {
 
         panel = p
         statusView = status
-        collapsibles = listOf(status, buttons1, row2, row3)
+        collapsibles = listOf(status, buttons1, row2, row3, row4)
         windowManager.addView(p, params)
     }
 
@@ -263,6 +270,71 @@ class BotService : AccessibilityService() {
         main.post { panel?.visibility = if (visible) View.VISIBLE else View.INVISIBLE }
     }
 
+    // ------------------------------------------------------------ layout editor
+    /** The app on screen right now: layouts are saved per game. */
+    private fun foregroundPackage(): String? {
+        val p = rootInActiveWindow?.packageName?.toString()
+        return if (usable(p)) p else detectGamePackage()
+    }
+
+    private fun openEditor() {
+        if (running || editor != null) {
+            say("Stop the bot first")
+            return
+        }
+        val pkg = foregroundPackage()
+        if (pkg == null) {
+            say("Open the game first, then tap SETUP")
+            return
+        }
+        running = true
+        Thread {
+            val shot = captureHidden(400)
+            main.post {
+                if (shot == null) {
+                    running = false
+                    say("Screenshot failed - try SETUP again")
+                } else {
+                    showEditor(pkg, shot)
+                }
+            }
+        }.start()
+    }
+
+    private fun showEditor(pkg: String, shot: Bitmap) {
+        val saved = ProfileStore.load(this, pkg)
+        val view = Editor(this, shot, saved) { save ->
+            if (save) ProfileStore.save(this, pkg, saved)
+            closeEditor()
+            say(
+                if (!save) "Setup cancelled"
+                else if (saved.layouts.isEmpty()) "No layouts: using auto-detect"
+                else "Saved ${saved.layouts.size} layout(s) for this game"
+            )
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.OPAQUE
+        )
+        params.layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        editor = view
+        panel?.visibility = View.GONE
+        wm?.addView(view, params)
+    }
+
+    private fun closeEditor() {
+        val view = editor ?: return
+        editor = null
+        try { wm?.removeView(view) } catch (e: Exception) { }
+        panel?.visibility = View.VISIBLE
+        running = false
+    }
+
     // ------------------------------------------------------------ run control
     private fun start(dry: Boolean, auto: Boolean) {
         if (running) {
@@ -272,7 +344,9 @@ class BotService : AccessibilityService() {
         running = true
         cancel = false
         val pkg = detectGamePackage()
-        log("=== start dry=$dry auto=$auto killAds=$killAds game=$pkg ===")
+        val front = foregroundPackage()
+        profile = front?.let { ProfileStore.load(this, it) }?.takeIf { it.layouts.isNotEmpty() }
+        log("=== start dry=$dry auto=$auto killAds=$killAds game=$pkg layouts=${profile?.layouts?.size ?: "auto"} ===")
         val r = Runnable {
             try {
                 session(dry, auto, pkg)
@@ -392,6 +466,8 @@ class BotService : AccessibilityService() {
     // ------------------------------------------------------------ playing
     private fun look(capHint: Int, sp: Speed): Look {
         val bmp = captureHidden(sp.shotDelayMs) ?: return Look(false, null)
+        val mine = profile
+        if (mine != null) return lookWithLayouts(bmp, mine)
         val board = try {
             Vision.read(bmp, capHint)
         } catch (e: Exception) {
@@ -404,6 +480,19 @@ class BotService : AccessibilityService() {
             null
         }
         return Look(true, board, next)
+    }
+
+    private fun lookWithLayouts(bmp: Bitmap, mine: Profile): Look {
+        val w = bmp.width
+        val h = bmp.height
+        val pix = IntArray(w * h)
+        bmp.getPixels(pix, 0, w, 0, 0, w, h)
+        return try {
+            Look(true, Reader.read(pix, w, h, mine), Reader.findButton(pix, w, h, mine))
+        } catch (e: Exception) {
+            log("read error: " + e)
+            Look(true, null)
+        }
     }
 
     /** Look until the board reads cleanly (the game may still be loading or animating). */
@@ -432,9 +521,20 @@ class BotService : AccessibilityService() {
     private fun doMove(board: Board, mv: IntArray, sp: Speed): Boolean {
         val a = board.taps[mv[0]]
         val b = board.taps[mv[1]]
-        if (!tap(a.first, a.second, sp.tapMs)) return false
-        Thread.sleep(sp.tapGapMs)
-        return tap(b.first, b.second, sp.tapMs)
+        // Some games move one ball per pair of taps, so a run of n needs n pairs.
+        val times = if (profile?.single == true) mv[2] else 1
+        for (n in 1..times) {
+            if (!tap(a.first, a.second, sp.tapMs)) return false
+            Thread.sleep(sp.tapGapMs)
+            if (!tap(b.first, b.second, sp.tapMs)) return false
+            if (n < times) Thread.sleep(sp.moveWaitMs)
+        }
+        return true
+    }
+
+    /** A harmless tap so the game has focus. Layout mode has no known-safe spot, so skips it. */
+    private fun focusTap(board: Board, sp: Speed) {
+        if (board.safe.first >= 0) tap(board.safe.first, board.safe.second, sp.tapMs)
     }
 
     /**
@@ -524,7 +624,7 @@ class BotService : AccessibilityService() {
                 plan = emptyList()
                 idx = 0
                 if (!focused) {
-                    tap(board.safe.first, board.safe.second, sp.tapMs)   // give the game focus
+                    focusTap(board, sp)
                     sleepCancelable(600)
                     focused = true
                 }
@@ -577,7 +677,7 @@ class BotService : AccessibilityService() {
                     }
                     say("Playing: $info")
                     if (!focused) {
-                        tap(board.safe.first, board.safe.second, sp.tapMs)   // give the game focus
+                        focusTap(board, sp)
                         sleepCancelable(600)
                         focused = true
                     }
