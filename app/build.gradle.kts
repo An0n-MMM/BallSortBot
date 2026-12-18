@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.ballsortbot"
         minSdk = 30
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 6
+        versionName = "2.4"
     }
 
     // A fixed key, so later builds install over this one and keep your layouts.

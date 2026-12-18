@@ -76,14 +76,32 @@ object OnStuck {
     }
 }
 
-/** WAIT ON: let animations finish after each move. OFF: keep tapping while they play. */
+/**
+ * How long to wait after each move. AUTO watches the screen until the animation stops.
+ * A set time just waits that long, with no screenshots between moves.
+ */
 object Waiting {
-    fun on(ctx: Context): Boolean =
-        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).getBoolean("wait_anim", true)
+    const val AUTO = -1
+    private const val STEP = 50
+    private const val MAX = 5000
 
-    fun toggle(ctx: Context): Boolean {
-        val next = !on(ctx)
-        ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE).edit().putBoolean("wait_anim", next).apply()
-        return next
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ballsort", Context.MODE_PRIVATE)
+
+    fun ms(ctx: Context): Int = prefs(ctx).getInt("wait_ms", AUTO)
+
+    private fun lastTime(ctx: Context): Int = prefs(ctx).getInt("wait_last", 800)
+
+    /** Switch between AUTO and the last set time. */
+    fun toggle(ctx: Context) {
+        prefs(ctx).edit().putInt("wait_ms", if (ms(ctx) == AUTO) lastTime(ctx) else AUTO).apply()
     }
+
+    /** One step shorter (-1) or longer (+1). From AUTO, starts at the last set time. */
+    fun nudge(ctx: Context, direction: Int) {
+        val now = ms(ctx)
+        val next = if (now == AUTO) lastTime(ctx) else (now + direction * STEP).coerceIn(0, MAX)
+        prefs(ctx).edit().putInt("wait_ms", next).putInt("wait_last", next).apply()
+    }
+
+    fun label(ctx: Context): String = ms(ctx).let { if (it == AUTO) "WAIT: AUTO" else "WAIT: ${it}ms" }
 }

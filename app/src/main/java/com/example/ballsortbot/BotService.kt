@@ -58,6 +58,7 @@ class BotService : AccessibilityService() {
     private var editor: Editor? = null
     private var menu: Profile? = null          // buttons and marks, with or without layouts
     private var locked: Layout? = null         // the layout of the level being played
+    private var waitNote = ""                  // tuning hint shown when a level ends
     private var levelBalls = 0                 // balls on the level being played
 
     override fun onServiceConnected() {
@@ -195,13 +196,17 @@ class BotService : AccessibilityService() {
         val row1 = hrow(handle, buttons1)
         val row2 = hrow(dry, stop, logChip)
         val stuck = chip("STUCK: " + OnStuck.labels[OnStuck.get(this)], 0xFF6D4C41.toInt())
-        val wait = chip(if (Waiting.on(this)) "WAIT: ON" else "WAIT: OFF", 0xFF455A64.toInt())
-        val row4 = hrow(setup, stuck, wait)
+        val wait = chip(Waiting.label(this), 0xFF455A64.toInt())
+        val shorter = chip("  \u2212  ", 0xFF455A64.toInt())
+        val longer = chip("  +  ", 0xFF455A64.toInt())
+        val row4 = hrow(setup, stuck)
+        val row5 = hrow(shorter, wait, longer)
         val row3 = hrow(kill, speed)
         p.addView(row1)
         p.addView(row2)
         p.addView(row3)
         p.addView(row4)
+        p.addView(row5)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -216,11 +221,14 @@ class BotService : AccessibilityService() {
         params.y = (resources.displayMetrics.heightPixels * 0.07).toInt()
 
         setup.setOnClickListener { openEditor() }
-        wait.setOnClickListener {
-            val on = Waiting.toggle(this)
-            wait.text = if (on) "WAIT: ON" else "WAIT: OFF"
-            say(if (on) "Waiting for animations" else "Tapping through animations")
+        fun showWait() {
+            wait.text = Waiting.label(this)
+            say(if (Waiting.ms(this) == Waiting.AUTO) "Waiting for each animation to finish"
+                else "Next move after ${Waiting.ms(this)}ms")
         }
+        wait.setOnClickListener { Waiting.toggle(this); showWait() }
+        shorter.setOnClickListener { Waiting.nudge(this, -1); showWait() }
+        longer.setOnClickListener { Waiting.nudge(this, 1); showWait() }
         stuck.setOnClickListener {
             val label = OnStuck.labels[OnStuck.cycle(this)]
             stuck.text = "STUCK: $label"
@@ -274,7 +282,7 @@ class BotService : AccessibilityService() {
 
         panel = p
         statusView = status
-        collapsibles = listOf(status, buttons1, row2, row3, row4)
+        collapsibles = listOf(status, buttons1, row2, row3, row4, row5)
         windowManager.addView(p, params)
     }
 
@@ -464,7 +472,7 @@ class BotService : AccessibilityService() {
                     say("Level done, but I don't know which app to restart - pick it in the BallSort app")
                     return
                 }
-                say("Level done - closing the game to skip the ad...")
+                say("Level done - closing the game to skip the ad..." + waitNote)
                 sleepCancelable(Speeds.get(this).adWaitMs)
                 if (cancel) break
                 if (!restartGame(target)) return
@@ -675,7 +683,13 @@ class BotService : AccessibilityService() {
         return null
     }
 
-    private fun doMove(board: Board, mv: IntArray, sp: Speed, rush: Boolean = false): Boolean {
+    /** The set delay between moves, or null to watch the screen (AUTO, or too many misses). */
+    private fun setWait(mismatches: Int): Long? {
+        val ms = Waiting.ms(this)
+        return if (ms == Waiting.AUTO || mismatches >= 3) null else ms.toLong()
+    }
+
+    private fun doMove(board: Board, mv: IntArray, sp: Speed, setMs: Long? = null): Boolean {
         val a = board.taps[mv[0]]
         val b = board.taps[mv[1]]
         // Some games move one ball per pair of taps, so a run of n needs n pairs.
@@ -684,9 +698,9 @@ class BotService : AccessibilityService() {
             if (!tap(a.first, a.second, sp.tapMs)) return false
             Thread.sleep(sp.tapGapMs)
             if (!tap(b.first, b.second, sp.tapMs)) return false
-            if (n < times) Thread.sleep(if (rush) sp.tapGapMs else sp.moveWaitMs + (profile?.pauseMs ?: 0).toLong())
+            if (n < times) Thread.sleep(setMs ?: (sp.moveWaitMs + (profile?.pauseMs ?: 0)))
         }
-        if (!rush) Thread.sleep((profile?.pauseMs ?: 0).toLong())
+        if (setMs == null) Thread.sleep((profile?.pauseMs ?: 0).toLong())
         return true
     }
 
@@ -711,7 +725,8 @@ class BotService : AccessibilityService() {
         levelBalls = 0
         var lastMove: IntArray? = null
         var misses = 0
-        var mismatches = 0          // with WAIT off: times the game didn't keep up
+        var mismatches = 0          // with a set WAIT: times the game didn't keep up
+        waitNote = ""
         val l0 = lookStable(0, sp, 10, 1000, !dry)
         if (!l0.shotOk) {
             say("Screenshot failed")
@@ -839,6 +854,9 @@ class BotService : AccessibilityService() {
                 if (plan.isEmpty() || idx >= plan.size || Solver.canonical(board.state) != expected) {
                     if (plan.isNotEmpty()) {
                         mismatches++
+                        Waiting.ms(this).let {
+                            if (it != Waiting.AUTO) waitNote = " (missed moves at ${it}ms: try WAIT +)"
+                        }
                         replans++
                         log("board differs from the plan - replanning ($replans)")
                         if (replans > Config.MAX_REPLANS) {
@@ -873,14 +891,15 @@ class BotService : AccessibilityService() {
                 projected = board.state
                 var done = 0
                 // Layout games can animate slowly, so check after every move there.
-                // WAIT off: play the whole plan without looking, then check once at the end.
-                // If the game twice fails to keep up, wait again for the rest of this level.
-                val rush = !Waiting.on(this) && mismatches < 2
-                val every = if (rush) plan.size else if (profile != null) 1 else sp.verifyEvery
+                // With a set WAIT, play the whole plan on the timer and check once at the end.
+                // If the game keeps missing moves, watch the screen for the rest of this level.
+                val every = if (setWait(mismatches) != null) plan.size
+                    else if (profile != null) 1 else sp.verifyEvery
                 while (idx < plan.size && done < every && !cancel) {
                     val mv = plan[idx]
                     say("Move ${idx + 1}/${plan.size}")
-                    if (!doMove(board, mv, sp, rush)) {
+                    val timed = setWait(mismatches)        // read each move, so it can be tuned live
+                    if (!doMove(board, mv, sp, timed)) {
                         say("Tap failed")
                         return Res.FAILED
                     }
@@ -888,14 +907,28 @@ class BotService : AccessibilityService() {
                     projected = Solver.applyMove(projected, mv)
                     idx++
                     done++
-                    if (idx < plan.size && done < every) Thread.sleep(if (rush) sp.tapGapMs else sp.moveWaitMs)
+                    if (idx < plan.size && done < every) Thread.sleep(timed ?: sp.moveWaitMs)
                 }
                 if (cancel) break
                 expected = Solver.canonical(projected)
             }
 
-            Thread.sleep(sp.moveWaitMs)
-            val lk = if (profile != null) settle(levelCap, sp) else look(levelCap, sp)
+            val timed = setWait(mismatches)
+            var lk: Look
+            if (board.hasHidden && timed != null) {
+                // One look after the set time; only watch the animation if that reading is no good.
+                Thread.sleep(timed)
+                lk = look(levelCap, sp)
+                val b = lk.board
+                if (!lk.shotOk || b == null || !b.balanced || b.selected >= 0 ||
+                    Solver.canonical(b.state) == Solver.canonical(board.state)
+                ) {
+                    lk = if (profile != null) settle(levelCap, sp) else look(levelCap, sp)
+                }
+            } else {
+                Thread.sleep(sp.moveWaitMs)
+                lk = if (profile != null) settle(levelCap, sp) else look(levelCap, sp)
+            }
             if (!lk.shotOk) {
                 say("Screenshot failed")
                 return Res.FAILED

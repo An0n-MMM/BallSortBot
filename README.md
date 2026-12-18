@@ -84,11 +84,14 @@ each position has a distinct flat colour under its square. Games with different 
 * **STUCK** chip on the panel, when a level can't be solved: STOP (stay put), EXIT (close the
   game), RESET+EXIT, or RETRY (reset, reopen, try again, up to 5 times).
 
-## WAIT switch
-**WAIT: ON** (default) lets each animation finish. **WAIT: OFF** plays the whole solution
-without pausing, then checks the screen. If the game drops taps, the bot puts down any
-selected tube and replans, and after two misses it waits again for the rest of that level.
-Hidden levels always wait, because the bot has to see each revealed ball.
+## WAIT time
+**WAIT: AUTO** watches the screen until each animation finishes. For speed, use **-** / **+**
+(50 ms steps, or tap the WAIT chip to flip between AUTO and your time). The bot then taps the
+next move after exactly that long, without screenshots, and checks the board once at the end.
+If it sees missed moves it replans and says to try WAIT +; after three misses it falls back to
+AUTO for that level. Start around 800 and go down until misses appear, then up two steps.
+SPEED still sets the gap between the two taps of one move. Hidden levels also wait the set
+time, then take one screenshot per move.
 
 ## Tubes that move, appear or disappear
 The bot learns the tube outline from your boxes and searches the screen for it, so shifted
